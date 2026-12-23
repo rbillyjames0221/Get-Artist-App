@@ -3,6 +3,7 @@ package com.gbros.tabslite.ui.practice
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaPlayer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.os.SystemClock
@@ -35,6 +36,37 @@ fun PracticeTools(onClose: () -> Unit) {
     var message by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val scope = rememberCoroutineScope()
+    var audioUri by rememberSaveable { mutableStateOf("") }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var playing by remember { mutableStateOf(false) }
+    var position by remember { mutableStateOf(0) }
+    var duration by remember { mutableStateOf(0) }
+    DisposableEffect(audioUri) {
+        val p = if (audioUri.isBlank()) null else runCatching {
+            MediaPlayer().apply {
+                try { setDataSource(context, Uri.parse(audioUri)); prepare() }
+                catch (e: Exception) { release(); throw e }
+            }
+        }.getOrNull()
+        player = p
+        duration = p?.duration ?: 0
+        position = 0
+        playing = false
+        p?.setOnCompletionListener { playing = false }
+        onDispose { p?.release() }
+    }
+    LaunchedEffect(player, playing) {
+        while (playing) {
+            position = player?.currentPosition ?: 0
+            delay(100)
+        }
+    }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            audioUri = uri.toString()
+        }
+    }
     var analyzing by remember { mutableStateOf(false) }
     val wavPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !analyzing) {
@@ -43,6 +75,8 @@ fun PracticeTools(onClose: () -> Unit) {
                 try {
                     val input = context.contentResolver.openInputStream(uri) ?: error("Cannot open audio")
                     val chords = analyzeWav(input)
+                    runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                    audioUri = uri.toString()
                     body = chords.joinToString("\n") { item ->
                         val seconds = item.milliseconds / 1000
                         "%02d:%02d  %s".format(seconds / 60, seconds % 60, item.chord.label)
@@ -90,19 +124,35 @@ fun PracticeTools(onClose: () -> Unit) {
         }
         Button(onClick = { running = !running }) { Text(if (running) "Stop" else "Start") }
         HorizontalDivider()
+        Text("Backing track", style = MaterialTheme.typography.titleLarge)
+        TextButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }) { Text("Choose local audio") }
+        if (player != null) {
+            val activeChord = body.lineSequence().mapNotNull { line ->
+                val match = Regex("""^(\d+):(\d+)\s+(.+)$""").find(line) ?: return@mapNotNull null
+                val seconds = match.groupValues[1].toLong() * 60 + match.groupValues[2].toLong()
+                seconds * 1000 to match.groupValues[3]
+            }.filter { it.first <= position }.maxByOrNull { it.first }?.second
+            Text(activeChord ?: "No timed chord", style = MaterialTheme.typography.headlineMedium)
+            Slider(value = position.toFloat().coerceIn(0f, duration.coerceAtLeast(1).toFloat()), onValueChange = { position = it.toInt(); player?.seekTo(position) }, valueRange = 0f..duration.coerceAtLeast(1).toFloat())
+            Button(onClick = {
+                player?.let { p -> if (playing) p.pause() else p.start() }
+                playing = !playing
+            }) { Text(if (playing) "Pause" else "Play") }
+        }
+        HorizontalDivider()
         Text("My chord sheets and tabs", style = MaterialTheme.typography.titleLarge)
         Button(enabled = !analyzing && body.isBlank(), onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) }) { Text(if (analyzing) "Analyzing..." else "Generate chords from WAV") }
         Text("16-bit PCM WAV, up to 30 minutes. Start a new song before importing.")
-        TextButton(onClick = { selected = ""; title = ""; body = ""; message = "" }) { Text("New song") }
+        TextButton(onClick = { selected = ""; title = ""; body = ""; audioUri = ""; message = "" }) { Text("New song") }
         songs.forEach { id ->
             val song = remember(id, songs) { runCatching { JSONObject(prefs.getString(id, "{}") ?: "{}") }.getOrNull() }
-            TextButton(onClick = { selected = id; title = song?.optString("title").orEmpty(); body = song?.optString("body").orEmpty() }) { Text(song?.optString("title").orEmpty()) }
+            TextButton(onClick = { selected = id; title = song?.optString("title").orEmpty(); body = song?.optString("body").orEmpty(); audioUri = song?.optString("audioUri").orEmpty() }) { Text(song?.optString("title").orEmpty()) }
         }
         OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Song title") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Lyrics, chords or ASCII tabs") }, minLines = 6, modifier = Modifier.fillMaxWidth())
         Button(enabled = title.isNotBlank() && body.isNotBlank(), onClick = {
             val id = selected.ifBlank { UUID.randomUUID().toString() }
-            prefs.edit().putString(id, JSONObject().put("title", title).put("body", body).toString()).apply()
+            prefs.edit().putString(id, JSONObject().put("title", title).put("body", body).put("audioUri", audioUri).toString()).apply()
             selected = id
             songs = prefs.all.keys.sorted()
             message = "Saved offline"
