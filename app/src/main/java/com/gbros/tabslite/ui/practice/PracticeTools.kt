@@ -25,6 +25,7 @@ import java.util.UUID
 fun PracticeTools(onClose: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("get_artist_songs", Context.MODE_PRIVATE) }
+    var section by rememberSaveable { mutableStateOf(0) }
     var bpm by rememberSaveable { mutableStateOf(100) }
     var running by remember { mutableStateOf(false) }
     var beat by remember { mutableStateOf(0) }
@@ -112,7 +113,19 @@ fun PracticeTools(onClose: () -> Unit) {
     }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onClose) { Text("Back to songs") }
-        Text("Practice studio", style = MaterialTheme.typography.headlineMedium)
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(20.dp)) {
+                Text("GET ARTIST", style = MaterialTheme.typography.labelLarge)
+                Text("Practice studio", style = MaterialTheme.typography.headlineMedium)
+                Text("Your music. Your pace. Anywhere.")
+            }
+        }
+        TabRow(selectedTabIndex = section) {
+            listOf("Practice", "Library", "Discover").forEachIndexed { index, label ->
+                Tab(selected = section == index, onClick = { section = index }, text = { Text(label) })
+            }
+        }
+        if (section == 0) {
         Text("Metronome", style = MaterialTheme.typography.titleLarge)
         Text("$bpm BPM  •  Beat $beat / $meter")
         Slider(value = bpm.toFloat(), onValueChange = { bpm = it.toInt() }, valueRange = 30f..240f)
@@ -139,6 +152,8 @@ fun PracticeTools(onClose: () -> Unit) {
             }) { Text(if (playing) "Pause" else "Play") }
         }
         HorizontalDivider()
+        }
+        if (section == 1) {
         Text("My chord sheets and tabs", style = MaterialTheme.typography.titleLarge)
         Button(enabled = !analyzing && body.isBlank(), onClick = { wavPicker.launch(arrayOf("audio/*")) }) { Text(if (analyzing) "Analyzing..." else "Generate chords from audio") }
         Text("Device-supported audio formats, up to 30 minutes. Start a new song before importing.")
@@ -170,6 +185,8 @@ fun PracticeTools(onClose: () -> Unit) {
             context.startActivity(Intent.createChooser(share, "Export chord sheet"))
         }) { Text("Export / share song") }
         HorizontalDivider()
+        }
+        if (section == 2) {
         Text("Discover songs", style = MaterialTheme.typography.titleLarge)
         OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Song or artist") }, modifier = Modifier.fillMaxWidth())
         Button(enabled = query.isNotBlank(), onClick = {
@@ -177,6 +194,7 @@ fun PracticeTools(onClose: () -> Unit) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.onFailure { message = "No browser available" }
         }) { Text("Search YouTube") }
         Text("Online discovery only. Saved chord sheets remain available offline.")
+        }
         Text(message)
     }
 }
