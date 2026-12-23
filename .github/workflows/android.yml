@@ -17,9 +17,19 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - run: bash gradlew :app:assembleFossDebug --console=plain
+      - name: Verify and build optimized APK
+        run: bash gradlew :app:testFossDebugUnitTest :app:assembleFossRelease --console=plain
+      - name: Sign test distribution APK
+        run: |
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=Get Artist Test'
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          apk=$(find app/build/outputs/apk/foss/release -name '*.apk' | head -1)
+          "$tools/zipalign" -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          mkdir -p dist
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:android --key-pass pass:android --out dist/Get-Artist-test.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify dist/Get-Artist-test.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Get-Artist-debug
-          path: app/build/outputs/apk/foss/debug/*.apk
+          name: Get-Artist-optimized-test
+          path: dist/Get-Artist-test.apk
           if-no-files-found: error
