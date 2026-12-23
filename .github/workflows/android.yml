@@ -1,6 +1,9 @@
 name: Android APK
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/android.yml'
 concurrency:
   group: get-artist-apk
   cancel-in-progress: true
@@ -33,3 +36,10 @@ jobs:
           name: Get-Artist-optimized-test
           path: dist/Get-Artist-test.apk
           if-no-files-found: error
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Get-Artist-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
