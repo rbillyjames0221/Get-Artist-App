@@ -128,6 +128,7 @@ fun AdvancedSettingsScreen(
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
+            colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             title = { Text(text = stringResource(id = R.string.advanced_settings_title)) },
             navigationIcon = {
                 IconButton(onClick = onNavigateBack) {
@@ -144,7 +145,16 @@ fun AdvancedSettingsScreen(
                 .readableWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            ThemeSetting(theme = state.appTheme, onThemeChange = onAppThemeChange)
+            androidx.compose.material3.Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Make it yours", style = MaterialTheme.typography.headlineSmall)
+                    Text("Appearance and practice preferences")
+                }
+            }
+            ThemeSetting(theme = state.appTheme, onThemeChange = onAppThemeChange, modifier = Modifier.padding(top = 20.dp))
             if (hasMicrophone && state.showSmartScroll) {
                 SmartScrollSetting(
                     mode = state.autoscrollMode,
