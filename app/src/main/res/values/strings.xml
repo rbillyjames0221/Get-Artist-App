@@ -1,6 +1,6 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Resources that do not require translation -->
-    <string name="app_name" translatable="false">Tabs Lite</string>
+    <string name="app_name" translatable="false">Get Artist</string>
 
     <!-- Translatable resources -->
     <string name="app_about" translation_description="A one-line credit shown in small text at the bottom of the About dialog. Keep it short." tools:ignore="TypographyOther">Free and open source, from More Than Solitaire, Inc, a 501(c)(3) nonprofit.</string>
