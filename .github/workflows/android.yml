@@ -1,14 +1,9 @@
 name: Android APK
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - 'shared/**'
-      - 'gradle/**'
-      - '*.gradle.kts'
-      - '.github/workflows/android.yml'
+concurrency:
+  group: get-artist-apk
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
