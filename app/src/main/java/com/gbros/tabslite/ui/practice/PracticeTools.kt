@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.media.MediaPlayer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.os.SystemClock
@@ -24,6 +27,7 @@ import java.util.UUID
 @Composable
 fun PracticeTools(onClose: () -> Unit) {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val prefs = remember { context.getSharedPreferences("get_artist_songs", Context.MODE_PRIVATE) }
     var section by rememberSaveable { mutableStateOf(0) }
     var bpm by rememberSaveable { mutableStateOf(100) }
@@ -45,16 +49,39 @@ fun PracticeTools(onClose: () -> Unit) {
     DisposableEffect(audioUri) {
         val p = if (audioUri.isBlank()) null else runCatching {
             MediaPlayer().apply {
-                try { setDataSource(context, Uri.parse(audioUri)); prepare() }
+                try { setDataSource(context, Uri.parse(audioUri)) }
                 catch (e: Exception) { release(); throw e }
             }
         }.getOrNull()
         player = p
-        duration = p?.duration ?: 0
+        duration = 0
         position = 0
         playing = false
-        p?.setOnCompletionListener { playing = false }
+        p?.setOnPreparedListener { ready -> duration = ready.duration }
+        p?.setOnErrorListener { _, _, _ -> playing = false; duration = 0; message = "Audio playback failed"; true }
+        p?.prepareAsync()
+        p?.setOnCompletionListener { playing = false; position = duration }
         onDispose { p?.release() }
+    }
+    DisposableEffect(lifecycle, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                if (playing) runCatching { player?.pause() }
+                playing = false
+                running = false
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val timedChords = remember(body) {
+        body.lineSequence().mapNotNull { line ->
+            val match = Regex("""^(\d+):(\d+)\s+(.+)$""").find(line) ?: return@mapNotNull null
+            val minutes = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+            val seconds = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
+            if (minutes > 10000 || seconds > 59) return@mapNotNull null
+            (minutes * 60 + seconds) * 1000 to match.groupValues[3]
+        }.sortedBy { it.first }.toList()
     }
     LaunchedEffect(player, playing) {
         while (playing) {
@@ -138,12 +165,9 @@ fun PracticeTools(onClose: () -> Unit) {
         HorizontalDivider()
         Text("Backing track", style = MaterialTheme.typography.titleLarge)
         TextButton(onClick = { audioPicker.launch(arrayOf("audio/*")) }) { Text("Choose local audio") }
-        if (player != null) {
-            val activeChord = body.lineSequence().mapNotNull { line ->
-                val match = Regex("""^(\d+):(\d+)\s+(.+)$""").find(line) ?: return@mapNotNull null
-                val seconds = match.groupValues[1].toLong() * 60 + match.groupValues[2].toLong()
-                seconds * 1000 to match.groupValues[3]
-            }.filter { it.first <= position }.maxByOrNull { it.first }?.second
+        if (player != null && duration > 0) {
+            val index = timedChords.binarySearchBy(position.toLong()) { it.first }
+            val activeChord = timedChords.getOrNull(if (index >= 0) index else -index - 2)?.second
             Text(activeChord ?: "No timed chord", style = MaterialTheme.typography.headlineMedium)
             Slider(value = position.toFloat().coerceIn(0f, duration.coerceAtLeast(1).toFloat()), onValueChange = { position = it.toInt(); player?.seekTo(position) }, valueRange = 0f..duration.coerceAtLeast(1).toFloat())
             Button(onClick = {
