@@ -47,3 +47,5 @@ jobs:
 # Requested APK export: rebuild latest main source.
 
 # Rebuild after playlist compilation fix.
+
+# Validate compact UI regression fixes.
