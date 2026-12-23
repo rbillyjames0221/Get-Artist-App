@@ -14,6 +14,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -123,7 +125,19 @@ class HomeActivity : FragmentActivity() {
                         ) {
                             // text straight on the background, which would be black in the dark theme too
                             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-                                TabsLiteNavGraph(newIntentsFlow)
+                                var practiceOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+                                androidx.activity.compose.BackHandler(enabled = practiceOpen) { practiceOpen = false }
+                                if (practiceOpen) {
+                                    com.gbros.tabslite.ui.practice.PracticeTools { practiceOpen = false }
+                                } else {
+                                    TabsLiteNavGraph(newIntentsFlow)
+                                    if (!isTv) {
+                                        androidx.compose.material3.SmallFloatingActionButton(
+                                            onClick = { practiceOpen = true },
+                                            modifier = Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(end = 16.dp, bottom = 100.dp)
+                                        ) { androidx.compose.material3.Text("Tools") }
+                                    }
+                                }
                             }
                         }
                     }
