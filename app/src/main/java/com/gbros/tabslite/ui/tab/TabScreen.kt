@@ -1059,7 +1059,7 @@ fun TabScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.primaryContainer)
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(bottom = 4.dp)
             )
             // on a TV these are in the settings panel, so the remote's presses go to the tab
             if (playlist != null && !isTv) {
