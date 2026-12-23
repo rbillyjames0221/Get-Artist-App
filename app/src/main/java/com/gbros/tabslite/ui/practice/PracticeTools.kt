@@ -1,6 +1,8 @@
 package com.gbros.tabslite.ui.practice
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.SystemClock
@@ -30,6 +32,7 @@ fun PracticeTools(onClose: () -> Unit) {
     var selected by rememberSaveable { mutableStateOf("") }
     var songs by remember { mutableStateOf(prefs.all.keys.sorted()) }
     var message by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(running, bpm, meter) {
         if (!running) return@LaunchedEffect
         val tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 65) } catch (_: RuntimeException) {
@@ -82,6 +85,22 @@ fun PracticeTools(onClose: () -> Unit) {
             songs = prefs.all.keys.sorted()
             selected = ""; title = ""; body = ""; message = "Deleted"
         }) { Text("Delete song") }
+        if (title.isNotBlank() && body.isNotBlank()) TextButton(onClick = {
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                putExtra(Intent.EXTRA_TEXT, title + "\n\n" + body)
+            }
+            context.startActivity(Intent.createChooser(share, "Export chord sheet"))
+        }) { Text("Export / share song") }
+        HorizontalDivider()
+        Text("Discover songs", style = MaterialTheme.typography.titleLarge)
+        OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Song or artist") }, modifier = Modifier.fillMaxWidth())
+        Button(enabled = query.isNotBlank(), onClick = {
+            val uri = Uri.parse("https://www.youtube.com/results").buildUpon().appendQueryParameter("search_query", query.trim()).build()
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }.onFailure { message = "No browser available" }
+        }) { Text("Search YouTube") }
+        Text("Online discovery only. Saved chord sheets remain available offline.")
         Text(message)
     }
 }
