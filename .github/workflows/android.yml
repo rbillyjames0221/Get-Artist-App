@@ -43,3 +43,5 @@ jobs:
           name: Get-Artist-test-reports
           path: app/build/reports/tests/
           if-no-files-found: ignore
+
+# Requested APK export: rebuild latest main source.
