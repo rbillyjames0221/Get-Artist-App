@@ -1,0 +1,7 @@
+<resources>
+<style name="Theme.GetArtist" parent="Theme.Design.NoActionBar">
+<item name="android:windowSplashScreenBackground">#E3F2FD</item>
+<item name="android:windowSplashScreenAnimatedIcon">@drawable/get_artist_icon</item>
+<item name="android:windowBackground">#E3F2FD</item>
+</style>
+</resources>
