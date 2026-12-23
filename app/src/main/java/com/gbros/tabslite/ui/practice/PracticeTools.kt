@@ -3,6 +3,8 @@ package com.gbros.tabslite.ui.practice
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +34,30 @@ fun PracticeTools(onClose: () -> Unit) {
     var songs by remember { mutableStateOf(prefs.all.keys.sorted()) }
     var message by remember { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var analyzing by remember { mutableStateOf(false) }
+    val wavPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !analyzing) {
+            analyzing = true
+            scope.launch {
+                try {
+                    val input = context.contentResolver.openInputStream(uri) ?: error("Cannot open audio")
+                    val chords = analyzeWav(input)
+                    body = chords.joinToString("\n") { item ->
+                        val seconds = item.milliseconds / 1000
+                        "%02d:%02d  %s".format(seconds / 60, seconds % 60, item.chord.label)
+                    }
+                    if (title.isBlank()) title = "Imported audio chords"
+                    selected = ""
+                    message = "Analysis complete. Review and save the generated chords."
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    message = failure.message ?: "Audio analysis failed"
+                } finally { analyzing = false }
+            }
+        }
+    }
     LaunchedEffect(running, bpm, meter) {
         if (!running) return@LaunchedEffect
         try {
@@ -65,6 +91,8 @@ fun PracticeTools(onClose: () -> Unit) {
         Button(onClick = { running = !running }) { Text(if (running) "Stop" else "Start") }
         HorizontalDivider()
         Text("My chord sheets and tabs", style = MaterialTheme.typography.titleLarge)
+        Button(enabled = !analyzing && body.isBlank(), onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) }) { Text(if (analyzing) "Analyzing..." else "Generate chords from WAV") }
+        Text("16-bit PCM WAV, up to 30 minutes. Start a new song before importing.")
         TextButton(onClick = { selected = ""; title = ""; body = ""; message = "" }) { Text("New song") }
         songs.forEach { id ->
             val song = remember(id, songs) { runCatching { JSONObject(prefs.getString(id, "{}") ?: "{}") }.getOrNull() }
