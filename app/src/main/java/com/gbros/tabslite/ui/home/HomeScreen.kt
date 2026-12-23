@@ -28,6 +28,9 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -272,6 +275,21 @@ fun HomeScreen(
     }
 
     val searchBarContent: @Composable ColumnScope.() -> Unit = {
+        if (!state.selection.isSelecting) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("GET ARTIST", style = MaterialTheme.typography.labelLarge)
+                    Text("Your music library", style = MaterialTheme.typography.headlineSmall)
+                    Row {
+                        TextButton(onClick = { navigation.toCreateTab(null) }) { Text("Create tab") }
+                        if (onNavigateToTuner != null) TextButton(onClick = onNavigateToTuner) { Text("Tune guitar") }
+                    }
+                }
+            }
+        }
         HomeSearchBar(state, searchBar, selectionActions, navigation, actions.onStorageFullTryAgain, onOpenMenu = { showMenu = true }, onAddSongsClick = { showAddSongsDialog = true })
     }
     val sortByDropdown: @Composable (HomePage) -> Unit = { page -> HomeSortByDropdown(page, state, actions) }
@@ -334,9 +352,9 @@ private fun ColumnScope.HomeSearchBar(
                         CircularProgressIndicator(progress = { state.importProgress })
                     }
                     Icon(
-                        imageVector = ImageVector.vectorResource(id = R.drawable.ic_launcher_foreground),
+                        imageVector = ImageVector.vectorResource(id = R.drawable.get_artist_icon),
                         contentDescription = stringResource(R.string.generic_action_menu),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = Color.Unspecified
                     )
                 }
             },
