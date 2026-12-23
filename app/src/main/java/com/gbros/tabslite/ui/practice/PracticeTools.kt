@@ -3,8 +3,6 @@ package com.gbros.tabslite.ui.practice
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.os.SystemClock
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
@@ -35,22 +34,22 @@ fun PracticeTools(onClose: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(running, bpm, meter) {
         if (!running) return@LaunchedEffect
-        val tone = try { ToneGenerator(AudioManager.STREAM_MUSIC, 65) } catch (_: RuntimeException) {
-            running = false
-            message = "Audio output unavailable"
-            return@LaunchedEffect
-        }
         try {
-            var next = SystemClock.elapsedRealtime()
-            var index = 0
-            while (true) {
-                beat = index + 1
-                tone.startTone(if (index == 0) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP, 65)
-                index = (index + 1) % meter
-                next += 60000L / bpm
-                delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+            kotlinx.coroutines.coroutineScope {
+                launch { playMetronome(bpm, meter) }
+                val period = 60000.0 / bpm
+                val startTime = SystemClock.elapsedRealtime()
+                while (true) {
+                    beat = ((SystemClock.elapsedRealtime() - startTime) / period).toLong().rem(meter).toInt() + 1
+                    delay(20)
+                }
             }
-        } finally { tone.release(); beat = 0 }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            message = "Audio output unavailable"
+            running = false
+        } finally { beat = 0 }
     }
     Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onClose) { Text("Back to songs") }
