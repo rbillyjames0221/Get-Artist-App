@@ -237,6 +237,7 @@ fun TunerScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
+            colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
             title = {
                 TextButton(onClick = { onNavigateToTuningPicker(tuning.instrument) }) {
                     Text(
@@ -276,6 +277,8 @@ fun TunerScreen(
         }
         val controls = @Composable { modifier: Modifier ->
             Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Precision tuner", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.height(8.dp))
                 StatusLine(reading = reading, allTuned = tunedStrings.size == tuning.strings.size && mode != TunerMode.Chromatic, useFlats = useFlats, notation = notation)
                 Spacer(Modifier.height(12.dp))
                 StringChips(
