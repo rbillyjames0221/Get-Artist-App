@@ -18,8 +18,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -205,15 +203,6 @@ fun SearchScreen(
             onNavigateToPlaylistEntry = onNavigateToPlaylistEntry,
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-        ) {
-            Column(Modifier.padding(16.dp)) {
-                Text("Discover music", style = MaterialTheme.typography.headlineSmall)
-                Text(if (state.query.isBlank()) "Find your next song" else state.query, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
         state.selectedTypes?.let { selectedTypes ->
             TabTypeFilter(selectedTypes = selectedTypes, onTypeToggled = onTypeToggled)
         }
@@ -241,7 +230,7 @@ fun SearchScreen(
             }
         } else {
             CenteredListWidth(contentPadding = navigationBarPadding()) { sides ->
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), state = lazyColumnState, contentPadding = sides) {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), state = lazyColumnState, contentPadding = sides) {
                     items(items = state.results, key = { it.song.songId }) { result ->
                         SearchResultCard(result) {
                             onNavigateToSongVersions(result.song.songId, result.firstType)
