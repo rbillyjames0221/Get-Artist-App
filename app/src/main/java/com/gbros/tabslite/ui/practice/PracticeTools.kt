@@ -73,8 +73,7 @@ fun PracticeTools(onClose: () -> Unit) {
             analyzing = true
             scope.launch {
                 try {
-                    val input = context.contentResolver.openInputStream(uri) ?: error("Cannot open audio")
-                    val chords = analyzeWav(input)
+                    val chords = analyzeAudio(context, uri)
                     runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                     audioUri = uri.toString()
                     body = chords.joinToString("\n") { item ->
@@ -141,8 +140,8 @@ fun PracticeTools(onClose: () -> Unit) {
         }
         HorizontalDivider()
         Text("My chord sheets and tabs", style = MaterialTheme.typography.titleLarge)
-        Button(enabled = !analyzing && body.isBlank(), onClick = { wavPicker.launch(arrayOf("audio/wav", "audio/x-wav", "audio/*")) }) { Text(if (analyzing) "Analyzing..." else "Generate chords from WAV") }
-        Text("16-bit PCM WAV, up to 30 minutes. Start a new song before importing.")
+        Button(enabled = !analyzing && body.isBlank(), onClick = { wavPicker.launch(arrayOf("audio/*")) }) { Text(if (analyzing) "Analyzing..." else "Generate chords from audio") }
+        Text("Device-supported audio formats, up to 30 minutes. Start a new song before importing.")
         TextButton(onClick = { selected = ""; title = ""; body = ""; audioUri = ""; message = "" }) { Text("New song") }
         songs.forEach { id ->
             val song = remember(id, songs) { runCatching { JSONObject(prefs.getString(id, "{}") ?: "{}") }.getOrNull() }
