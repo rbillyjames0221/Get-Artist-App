@@ -1,0 +1,5 @@
+<resources>
+<style name="Theme.GetArtist" parent="Theme.Design.NoActionBar">
+<item name="android:windowBackground">#E3F2FD</item>
+</style>
+</resources>
