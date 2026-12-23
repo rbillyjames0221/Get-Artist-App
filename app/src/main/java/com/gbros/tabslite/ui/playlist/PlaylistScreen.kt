@@ -1,5 +1,6 @@
 package com.gbros.tabslite.ui.playlist
 
+import androidx.compose.foundation.layout.padding
 import com.gbros.tabslite.ui.common.SongSelectionAddDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -223,6 +224,15 @@ fun PlaylistScreen(
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
+        androidx.compose.material3.Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = androidx.compose.material3.MaterialTheme.colorScheme.primaryContainer),
+        ) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Your setlist", style = androidx.compose.material3.MaterialTheme.typography.titleLarge)
+                Text("Arrange songs in your preferred playing order.")
+            }
+        }
         PlaylistSongList(
             songs = state.songs,
             isLoading = state.isLoading,
