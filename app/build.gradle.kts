@@ -46,7 +46,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.gbros.tabslite"
+        applicationId = "com.getartist.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = 37
         versionCode = 5070
