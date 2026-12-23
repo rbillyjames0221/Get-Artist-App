@@ -1,0 +1,181 @@
+package com.gbros.tabslite.scenarios
+
+import com.gbros.tabslite.data.playlist.Playlist
+import com.gbros.tabslite.testing.FakeTabsBackend
+import com.gbros.tabslite.testing.TestApp
+import com.gbros.tabslite.testing.TestHomeScreen
+import com.gbros.tabslite.ui.common.Message
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+/** Adding tabs to and removing them from Favorites, and the key each favorite remembers. */
+@RunWith(RobolectricTestRunner::class)
+class FavoritesTest {
+    /** The freshly installed app this test runs on. */
+    @get:Rule
+    val app = TestApp()
+
+    @Test
+    fun favoritingATabPutsItInFavorites() = app.scenario {
+        val wonderwall = backend.addTab(songName = "Wonderwall", artistName = "Oasis")
+        assertEquals(emptyList<String>(), newHome().state.shown().favorites.songs.map { it.tab.songName })
+
+        val tabScreen = newTabScreen(wonderwall.tabId)
+        tabScreen.tapFavorite()
+
+        assertEquals(true, tabScreen.state.shown().isFavorite)
+        assertEquals(listOf("Wonderwall"), newHome().state.shown().favorites.songs.map { it.tab.songName })
+    }
+
+    @Test
+    fun unfavoritingATabKeepsTheOtherFavoritesInOrder() = app.scenario {
+        val songs = listOf("Creep", "Hallelujah", "Wonderwall", "Yesterday").map { backend.addTab(songName = it, artistName = "Artist") }
+        for (song in songs) {
+            newTabScreen(song.tabId).tapFavorite()
+            settle()
+        }
+        // reversed, so the order differs from the order they were added in
+        newPlaylistScreen(Playlist.FAVORITES_PLAYLIST_ID).apply {
+            val (creep, hallelujah, wonderwall, yesterday) = state.shown().songs.map { it.entry.entryId }
+            drop(yesterday, creep, after = false)
+            drop(wonderwall, yesterday)
+            drop(hallelujah, wonderwall)
+        }
+        settle()
+        assertEquals(listOf("Yesterday", "Wonderwall", "Hallelujah", "Creep"), newHome().state.shown().favorites.songs.map { it.tab.songName })
+
+        // the first and a middle one
+        newTabScreen(songs[3].tabId).tapFavorite()
+        settle()
+        newTabScreen(songs[1].tabId).tapFavorite()
+        settle()
+
+        assertEquals(listOf("Wonderwall", "Creep"), newHome().state.shown().favorites.songs.map { it.tab.songName })
+    }
+
+    @Test
+    fun aFavoriteRemembersItsTransposition() = app.scenario {
+        val wonderwall = backend.addTab(songName = "Wonderwall", artistName = "Oasis")
+        newTabScreen(wonderwall.tabId).apply {
+            tapFavorite()
+            settle()
+            transposeUp()
+            settle()
+            transposeUp()
+        }
+        settle()
+
+        assertEquals(2, newTabScreen(wonderwall.tabId).state.shown().transpose)
+
+        // and the same when it's opened from Favorites
+        val favorite = newHome().state.shown().favorites.songs.single()
+        val fromFavorites = newPlaylistEntryScreen(favorite.entry.entryId)
+        assertEquals(2, fromFavorites.state.shown().transpose)
+        assertEquals("Wonderwall", fromFavorites.state.shown().tab?.songName)
+    }
+
+    @Test
+    fun quickTransposeTapsOnAFavoriteAllCount() = app.scenario {
+        val wonderwall = backend.addTab(songName = "Wonderwall", artistName = "Oasis")
+        newTabScreen(wonderwall.tabId).apply {
+            tapFavorite()
+            settle()
+            // no time for the first to be saved before the next
+            transposeUp()
+            transposeUp()
+            transposeUp()
+            assertEquals(3, state.shown().transpose)
+        }
+        settle()
+
+        assertEquals(3, newTabScreen(wonderwall.tabId).state.shown().transpose)
+    }
+
+    @Test
+    fun unfavoritingATransposedTabKeepsItsKey() = app.scenario {
+        val wonderwall = backend.addTab(songName = "Wonderwall", artistName = "Oasis")
+        val tabScreen = newTabScreen(wonderwall.tabId)
+        tabScreen.tapFavorite()
+        settle()
+        tabScreen.transposeUp()
+        tabScreen.transposeUp()
+        settle()
+
+        tabScreen.tapFavorite()
+        settle()
+
+        assertEquals(false, tabScreen.state.shown().isFavorite)
+        assertEquals(2, tabScreen.state.shown().transpose)
+    }
+
+    @Test
+    fun doubleTappingFavoriteAddsTheTabOnce() = app.scenario {
+        val wonderwall = backend.addTab(songName = "Wonderwall", artistName = "Oasis")
+        val tabScreen = newTabScreen(wonderwall.tabId)
+
+        tabScreen.tapFavorite()
+        tabScreen.tapFavorite()
+        settle()
+
+        assertEquals(true, tabScreen.state.shown().isFavorite)
+        assertEquals(listOf("Wonderwall"), newHome().state.shown().favorites.songs.map { it.tab.songName })
+
+        // and once that's saved, a tap removes it again
+        tabScreen.tapFavorite()
+        settle()
+        assertEquals(false, tabScreen.state.shown().isFavorite)
+        assertEquals(emptyList<String>(), newHome().state.shown().favorites.songs.map { it.tab.songName })
+    }
+
+    @Test
+    fun aFavoriteIsRemovedFromTheList() = app.scenario {
+        for (name in listOf("Creep", "Wonderwall")) {
+            newTabScreen(backend.addTab(songName = name, artistName = "Artist").tabId).tapFavorite()
+            settle()
+        }
+        val home = newHome()
+        home.state.shown()
+
+        home.removeFavorite("Creep")
+        settle()
+
+        assertEquals(listOf("Wonderwall"), home.state.shown().favorites.songs.map { it.tab.songName })
+    }
+
+    @Test
+    fun refreshingPopularShowsWhatsPopularNow() = app.scenario {
+        backend.addTab(songName = "Creep", artistName = "Radiohead", votes = 5)
+        val home = newHome()
+
+        refresh(home)
+
+        assertEquals(listOf("Creep"), home.state.shown().popular.songs.map { it.tab.songName })
+        assertEquals(null, home.state.shown().userMessage)
+    }
+
+    @Test
+    fun refreshingPopularOfflineSaysSoAndKeepsTheList() = app.scenario {
+        backend.addTab(songName = "Creep", artistName = "Radiohead", votes = 5)
+        val home = newHome()
+        refresh(home)
+        backend.failure = FakeTabsBackend.Failure.Offline
+
+        refresh(home)
+
+        assertEquals(Message.SearchNoInternet, home.state.shown().userMessage?.message)
+        assertEquals(listOf("Creep"), home.state.shown().popular.songs.map { it.tab.songName })
+    }
+
+    /** Pulls Popular down and waits for it to finish */
+    private fun TestApp.refresh(home: TestHomeScreen) {
+        val refreshing = TestScope(dispatcher).launch { home.refreshPopular() }
+        settle()
+        assertTrue(refreshing.isCompleted)
+    }
+}

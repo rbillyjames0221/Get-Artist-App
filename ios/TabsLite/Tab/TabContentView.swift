@@ -1,0 +1,329 @@
+import SharedStubs
+import SwiftUI
+
+/// A line of tab content, as the id `TabContentView` gives it for scrolling to
+struct FollowAnchor: Hashable {
+    var block: Int
+    var line: Int
+}
+
+/// Where each block of tab content is, by its index (`TabContentView.onBlockFrames`)
+struct BlockFramesKey: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+/// Tab content (`TabContentBlockView.kt`): tablature and chord charts in monospaced lines that scroll sideways
+/// instead of wrapping, lyric lines with chords above their letters that wrap between words, and plain text
+/// with inline chords. Chords are links that open the chord sheet; other links open with `openURL`.
+struct TabContentView: View {
+    let blocks: [TabContentBlock]
+    let fontSize: Double
+    let fontStyle: FontStyle
+    let notation: ChordNotation
+    let onChordClick: (String) -> Void
+    /// Shrinks tablature that's wider than the view to fit it, for a TV, where nothing can scroll it sideways
+    var fitsTablature = false
+    /// Where each block is in the `TabContentView.coordinateSpace`, for following chords (`FollowChordsScroller`)
+    var onBlockFrames: (([Int: CGRect]) -> Void)? = nil
+    @Environment(\.openURL) private var openURL
+
+    /// The coordinate space `onBlockFrames` reports in: name the scroll view's content with it
+    static let coordinateSpace = "tabContent"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                blockView(block, index: index)
+                    .padding(.top, block.spaceBefore ? fontSize * 0.8 : 0)
+                    .background {
+                        if onBlockFrames != nil {
+                            GeometryReader { proxy in
+                                Color.clear.preference(key: BlockFramesKey.self, value: [index: proxy.frame(in: .named(Self.coordinateSpace))])
+                            }
+                        }
+                    }
+            }
+        }
+        .onPreferenceChange(BlockFramesKey.self) { frames in onBlockFrames?(frames) }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.openURL, OpenURLAction { url in
+            if let chord = TabLineLayout.chordName(in: url) {
+                onChordClick(chord)
+                return .handled
+            }
+            return .systemAction(url)
+        })
+    }
+
+    /// Each line has a `FollowAnchor` id, which `ScrollViewReader` scrolls to while following chords
+    @ViewBuilder private func blockView(_ block: TabContentBlock, index: Int) -> some View {
+        if block.tab && block.monospace {
+            MonospacedBlock(lines: TabLineLayout.lines(block), index: index, size: scaledSize, fits: fitsTablature, notation: notation)
+        } else if block.tab {
+            // a VStack, so the block is one view for its frame (`onBlockFrames`)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(TabLineLayout.lines(block).enumerated()), id: \.offset) { line, content in
+                    LyricLine(line: content, font: textFont, chordFont: chordFont, notation: notation)
+                        .id(FollowAnchor(block: index, line: line))
+                }
+            }
+        } else {
+            // plain text wraps as one Text, so its lines can't be told apart
+            PlainBlock(block: block, font: textFont, notation: notation)
+                .id(FollowAnchor(block: index, line: 0))
+        }
+    }
+
+    private var scaledSize: CGFloat { UIFontMetrics.default.scaledValue(for: fontSize) }
+    private var monospaced: Font { .system(size: scaledSize, design: .monospaced) }
+    private var textFont: Font { fontStyle == .mono ? monospaced : .system(size: scaledSize) }
+    private var chordFont: Font { (fontStyle == .mono ? Font.system(size: scaledSize, design: .monospaced) : .system(size: scaledSize)).bold() }
+}
+
+/// Tablature or a chord chart, which scrolls sideways if it's wider than the view, or shrinks if it `fits`
+private struct MonospacedBlock: View {
+    let lines: [TabLine]
+    let index: Int
+    let size: CGFloat
+    let fits: Bool
+    let notation: ChordNotation
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let font = Font.system(size: fits ? fittedSize : size, design: .monospaced)
+        ScrollView(.horizontal, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { line, content in
+                    MonospacedLine(line: content, font: font, notation: notation)
+                        .id(FollowAnchor(block: index, line: line))
+                }
+            }
+            .padding(.trailing, fits ? 0 : nil)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { width = $0 }
+    }
+
+    private var fittedSize: CGFloat {
+        let longest = lines.map { max($0.text.trimmingCharacters(in: .newlines).count, chordRowLength($0)) }.max() ?? 0
+        guard width > 0, longest > 0 else { return size }
+        // every character is as wide as the others
+        let character = ("0" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width
+        // a little less, so rounding doesn't cut off the last one
+        return min(size, size * width / (character * CGFloat(longest)) * 0.98)
+    }
+
+    private func chordRowLength(_ line: TabLine) -> Int {
+        TabLineLayout.chordRow(line.chords, display: notation.display).last.map { $0.column + notation.display($0.name).count } ?? 0
+    }
+}
+
+/// A line of tablature or a chord chart, with its chords on a row above it, column for column
+private struct MonospacedLine: View {
+    let line: TabLine
+    let font: Font
+    let notation: ChordNotation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !line.chords.isEmpty {
+                Text(chordRow)
+                    .font(font.bold())
+                    .fixedSize()
+            }
+            // a line of only chords (over spaces) needs no text line under it
+            if line.chords.isEmpty || !line.text.allSatisfy({ $0.isWhitespace }) {
+                Text(lineText)
+                    .font(font)
+                    .fixedSize()
+                    .lineLimit(1)
+            }
+        }
+    }
+
+    private var chordRow: AttributedString {
+        var row = AttributedString()
+        var length = 0
+        for chord in TabLineLayout.chordRow(line.chords, display: notation.display) {
+            row += AttributedString(String(repeating: " ", count: max(chord.column - length, 0)))
+            length = max(chord.column, length)
+            var name = AttributedString(notation.display(chord.name))
+            name.link = TabLineLayout.chordURL(chord.name)
+            #if os(tvOS)
+            // tvOS doesn't color links
+            name.foregroundColor = .accentColor
+            #endif
+            row += name
+            length += notation.display(chord.name).count
+        }
+        return row
+    }
+
+    private var lineText: AttributedString {
+        // an empty line still takes a line's height
+        var text = AttributedString(line.text.isEmpty ? " " : line.text)
+        for link in line.links {
+            guard link.end <= line.text.count, let url = URL(string: link.url) else { continue }
+            let start = text.characters.index(text.startIndex, offsetBy: link.start)
+            let end = text.characters.index(text.startIndex, offsetBy: link.end)
+            text[start..<end].link = url
+        }
+        return text
+    }
+}
+
+/// A line of lyrics with chords above their letters, wrapping between words. Words are never split: a word's chords
+/// move right where they'd run into each other, and the word takes up as much room as its chords.
+private struct LyricLine: View {
+    let line: TabLine
+    let font: Font
+    let chordFont: Font
+    let notation: ChordNotation
+
+    var body: some View {
+        if TabLineLayout.isSectionHeader(line.text) {
+            Text(line.text).font(font.weight(.semibold)).foregroundStyle(.secondary)
+        } else {
+            let words = TabLineLayout.words(line)
+            let hasChords = words.contains { !$0.chords.isEmpty }
+            FlowLayout(spacing: 0, lineSpacing: 2) {
+                ForEach(Array(words.enumerated()), id: \.offset) { _, word in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !word.chords.isEmpty {
+                            WordChords(word: word, font: font, chordFont: chordFont, notation: notation)
+                        } else if hasChords {
+                            Text("\u{00A0}").font(chordFont)
+                        }
+                        // wraps only if the word is wider than the whole line
+                        Text(word.text.replacingOccurrences(of: " ", with: "\u{00A0}")).font(font)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A word's chords in order, each over its letter unless the chord before it is in the way, when it moves right.
+/// Each chord follows a slot as wide as the wider of the word's text up to its letter (drawn invisibly) and the
+/// chords before it with a space, so this works in any font. A space after the last chord keeps the next word's
+/// chords clear of it. Chords too wide for the line wrap instead.
+private struct WordChords: View {
+    let word: LyricWord
+    let font: Font
+    let chordFont: Font
+    let notation: ChordNotation
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                slot(word.chords.count - 1)
+                chord(word.chords[word.chords.count - 1])
+                gap
+            }
+            .fixedSize()
+            FlowLayout(spacing: 0, lineSpacing: 0) {
+                ForEach(Array(word.chords.enumerated()), id: \.offset) { _, wordChord in
+                    HStack(spacing: 0) {
+                        chord(wordChord)
+                        gap
+                    }
+                }
+            }
+        }
+    }
+
+    /// The room before chord `index`: the text up to its letter, or the chords before it, whichever is wider
+    private func slot(_ index: Int) -> AnyView {
+        let prefix = String(Array(word.text).prefix(word.chords[index].offset))
+        return AnyView(
+            ZStack(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+                Text(prefix.replacingOccurrences(of: " ", with: "\u{00A0}")).font(font).hidden()
+                if index > 0 {
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
+                        slot(index - 1)
+                        chord(word.chords[index - 1])
+                        gap
+                    }
+                }
+            }
+        )
+    }
+
+    @ViewBuilder private func chord(_ wordChord: WordChord) -> some View {
+        #if os(tvOS)
+        // a link would take the remote's focus, one chord at a time
+        Text(notation.display(wordChord.name)).font(chordFont).foregroundStyle(Color.accentColor)
+        #else
+        Link(destination: TabLineLayout.chordURL(wordChord.name)) {
+            Text(notation.display(wordChord.name)).font(chordFont)
+        }
+        .accessibilityLabel(notation.display(wordChord.name))
+        #endif
+    }
+
+    private var gap: some View {
+        Text("\u{00A0}").font(chordFont).accessibilityHidden(true)
+    }
+}
+
+/// Text outside `[tab]` sections, wrapping normally, with inline chords and links
+private struct PlainBlock: View {
+    let block: TabContentBlock
+    let font: Font
+    let notation: ChordNotation
+
+    var body: some View {
+        if TabLineLayout.isSectionHeader(block.text) {
+            Text(block.text).font(font.weight(.semibold)).foregroundStyle(.secondary)
+        } else {
+            Text(attributed).font(font)
+        }
+    }
+
+    private var attributed: AttributedString {
+        let lines = TabLineLayout.lines(TabContentBlock(text: block.text, spans: block.spans.filter { !$0.kind.isChord }, tab: false))
+        var result = AttributedString()
+        // inline chords cover their name in the text: rebuild each line, swapping names for links
+        let chordSpans = block.spans.compactMap { span -> (Int, Int, String)? in
+            if case .chord(let name, _) = span.kind { return (span.start, span.end, name) }
+            return nil
+        }
+        let utf16 = Array(block.text.utf16)
+        var cursor = 0
+        for (start, end, name) in chordSpans.sorted(by: { $0.0 < $1.0 }) where start >= cursor && end <= utf16.count {
+            result += linked(String(decoding: utf16[cursor..<start], as: UTF16.self), lines: lines)
+            var chord = AttributedString(notation.display(name))
+            chord.link = TabLineLayout.chordURL(name)
+            #if os(tvOS)
+            // tvOS doesn't color links
+            chord.foregroundColor = .accentColor
+            #endif
+            chord.inlinePresentationIntent = .stronglyEmphasized
+            result += chord
+            // the span also covers the non-breaking space after the name (`TabContent.kt`), keeping it off the next word
+            result += AttributedString("\u{00A0}")
+            cursor = end
+        }
+        result += linked(String(decoding: utf16[cursor...], as: UTF16.self), lines: lines)
+        return result
+    }
+
+    /// Plain text with any URLs it contains made into links
+    private func linked(_ text: String, lines: [TabLine]) -> AttributedString {
+        var attributed = AttributedString(text)
+        let urls = lines.flatMap(\.links).map(\.url)
+        for url in urls {
+            let shown = url.replacingOccurrences(of: "https://", with: "")
+            for candidate in [url, shown] {
+                if let range = attributed.range(of: candidate), let link = URL(string: url) {
+                    attributed[range].link = link
+                    break
+                }
+            }
+        }
+        return attributed
+    }
+}

@@ -1,0 +1,109 @@
+package com.gbros.tabslite.ui.settings
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.gbros.tabslite.data.AccountRepository
+import com.gbros.tabslite.data.AutoscrollMode
+import com.gbros.tabslite.data.PageTurnerMode
+import com.gbros.tabslite.data.Settings
+import com.gbros.tabslite.data.SettingsRepository
+import com.gbros.tabslite.data.ThemeSelection
+import com.gbros.tabslite.data.chord.ChordNotation
+import com.gbros.tabslite.utilities.UsageMetrics
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+/** What the advanced settings screen shows */
+data class AdvancedSettingsUiState(
+    /** The app's theme */
+    val appTheme: ThemeSelection = Settings().appTheme,
+    /** How autoscroll moves through a tab; always [AutoscrollMode.Timed] while signed out, since chord following needs an account */
+    val autoscrollMode: AutoscrollMode = Settings().autoscrollMode,
+    /** Whether someone is signed in, which Smart Scroll (chord following, a beta) needs */
+    val signedIn: Boolean = false,
+
+    /** From 0 to 1. A Tabs Lite Pro setting, so it's the default without Pro. */
+    val autoscrollButtonOpacity: Float = Settings().autoscrollButtonOpacity,
+
+    /** A Tabs Lite Pro setting, so it's false without Pro */
+    val autoscrollHideSystemBars: Boolean = false,
+
+    /** Page turners are a Tabs Lite Pro feature, so this is [PageTurnerMode.Off] without Pro. */
+    val pageTurnerMode: PageTurnerMode = Settings().pageTurnerMode,
+    /** Whether the signed in account has Tabs Lite Pro now, which the Pro settings need */
+    val isPlus: Boolean = false,
+
+    /** Without Pro in this edition, the autoscroll and page turner settings are hidden rather than locked. */
+    val proAvailable: Boolean = true,
+    /** Whether this edition has accounts */
+    val accountsAvailable: Boolean = true,
+    /** How chord and note names are written */
+    val chordNotation: ChordNotation = Settings().chordNotation,
+) {
+    /** Whether the Pro settings (autoscroll button opacity, hiding the system bars and page turner) are shown, locked or not */
+    val showProSettings: Boolean get() = proAvailable
+    /** Whether Smart Scroll is shown, locked until sign-in or not; an edition without accounts hides it */
+    val showSmartScroll: Boolean get() = accountsAvailable
+}
+
+/** The advanced settings screen: theme, autoscroll, the Pro settings and chord notation */
+class AdvancedSettingsViewModel(
+    /** Where the settings are read and saved */
+    private val settings: SettingsRepository,
+    /** The signed in account, for its Pro status, and whether this edition has Pro */
+    private val account: AccountRepository,
+) : ViewModel() {
+    /** What the advanced settings screen shows */
+    val state: StateFlow<AdvancedSettingsUiState> = combine(settings.settings, account.isPlus, account.signedInUid) { settings, isPlus, uid ->
+        AdvancedSettingsUiState(
+            appTheme = settings.appTheme,
+            autoscrollMode = if (uid != null) settings.autoscrollMode else AutoscrollMode.Timed,
+            signedIn = uid != null,
+            autoscrollButtonOpacity = settings.autoscrollButtonOpacity(isPlus),
+            autoscrollHideSystemBars = settings.autoscrollHideSystemBars(isPlus),
+            pageTurnerMode = if (isPlus) settings.pageTurnerMode else PageTurnerMode.Off,
+            isPlus = isPlus,
+            proAvailable = account.proAvailable,
+            accountsAvailable = account.accountsAvailable,
+            chordNotation = settings.chordNotation,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AdvancedSettingsUiState(proAvailable = account.proAvailable, accountsAvailable = account.accountsAvailable))
+
+    /** Saves the app's theme */
+    fun setAppTheme(theme: ThemeSelection) {
+        viewModelScope.launch { settings.setAppTheme(theme) }
+    }
+
+    /** Saves how autoscroll moves through a tab; ignored while signed out */
+    fun setAutoscrollMode(mode: AutoscrollMode) {
+        if (account.signedInUid.value == null) return
+        viewModelScope.launch { settings.setAutoscrollMode(mode) }
+        UsageMetrics.tabAutoscrollModeChanged(mode)
+    }
+
+    /** Ignored without Pro */
+    fun setAutoscrollButtonOpacity(opacity: Float) {
+        if (!account.isPlus.value) return
+        viewModelScope.launch { settings.setAutoscrollButtonOpacity(opacity) }
+    }
+
+    /** Ignored without Pro */
+    fun setAutoscrollHideSystemBars(hide: Boolean) {
+        if (!account.isPlus.value) return
+        viewModelScope.launch { settings.setAutoscrollHideSystemBars(hide) }
+    }
+
+    /** Ignored without Pro */
+    fun setPageTurnerMode(mode: PageTurnerMode) {
+        if (!account.isPlus.value) return
+        viewModelScope.launch { settings.setPageTurnerMode(mode) }
+    }
+
+    /** Saves how chord and note names are written */
+    fun setChordNotation(notation: ChordNotation) {
+        viewModelScope.launch { settings.setChordNotation(notation) }
+    }
+}

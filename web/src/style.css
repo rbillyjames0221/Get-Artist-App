@@ -1,0 +1,4575 @@
+/* Colors from the Android app's Material 3 theme (ui/theme/Color.kt, seed #F8BD2A) */
+:root {
+  --bg: #fffbff;
+  --fg: #1e1b16;
+  --muted: #4d4639;
+  --surface: #f6eee4;
+  --border: #d0c5b4;
+  --primary: #795900;
+  --on-primary: #ffffff;
+  --primary-container: #ffdea0;
+  --on-primary-container: #261a00;
+  --secondary-container: #f5e0bb;
+  --on-secondary-container: #241a04;
+  --chord: var(--primary);
+  /* The bright yellow of the app icon and store listing */
+  --brand: #f8bd2a;
+  --on-brand: #261a00;
+  --error: #ba1a1a;
+  /* Dropdown arrow, stroked in --fg (a data URI can't use currentColor) */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%231e1b16' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* What a notch, rounded corners or the home indicator cover at each edge; 0 where there are none */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* anchors and focused fields scroll to below the notch */
+  scroll-padding-top: var(--safe-top);
+  --mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light dark;
+  /* sliders, radio buttons and checkboxes */
+  accent-color: var(--primary);
+}
+
+/* The dark colors are listed twice: here for the system's setting, and below for the theme chosen in
+   Settings. Keep the two lists the same. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #1e1b16;
+    --fg: #e9e1d8;
+    --muted: #d0c5b4;
+    --surface: #2b2620;
+    --border: #4d4639;
+    --primary: #f8bd2a;
+    --on-primary: #402d00;
+    --primary-container: #5c4300;
+    --on-primary-container: #ffdea0;
+    --secondary-container: #53452a;
+    --on-secondary-container: #f5e0bb;
+    --chord: var(--primary);
+    --hero-bg: var(--primary-container);
+    --hero-fg: var(--on-primary-container);
+    --error: #ffb4ab;
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23e9e1d8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+
+/* A theme chosen in Settings overrides the system setting (the same colors as above) */
+:root[data-theme='dark'] {
+  --bg: #1e1b16;
+  --fg: #e9e1d8;
+  --muted: #d0c5b4;
+  --surface: #2b2620;
+  --border: #4d4639;
+  --primary: #f8bd2a;
+  --on-primary: #402d00;
+  --primary-container: #5c4300;
+  --on-primary-container: #ffdea0;
+  --secondary-container: #53452a;
+  --on-secondary-container: #f5e0bb;
+  --chord: var(--primary);
+  --hero-bg: var(--primary-container);
+  --hero-fg: var(--on-primary-container);
+  --error: #ffb4ab;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23e9e1d8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* Behind the status bar, so the page doesn't show through above what sticks under it */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 3;
+  height: var(--safe-top);
+  background: var(--bg);
+}
+
+main {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+/* Focused by the site after navigating, not by the user, so there's nothing to point out */
+main:focus {
+  outline: none;
+}
+
+a {
+  color: var(--chord);
+}
+
+button,
+.button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  padding: 0.4rem 0.9rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Taps act at once, without waiting to see whether they're a double tap to zoom */
+a,
+button,
+label,
+select,
+summary,
+[role='option'] {
+  touch-action: manipulation;
+}
+
+/* Pressed: a tint of the text color over whatever the background is. It replaces the browser's own tap highlight. */
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:not(:disabled):active,
+.button:active,
+.site-header a:active,
+.letter-bar a:active,
+.quick-link:active,
+.playlist-card:active,
+.search-suggestions li:active {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 14%, transparent) 0 0);
+}
+
+/* Apart from the rule above, which browsers without :has() would skip along with this one */
+.song-list li:has(> a:active),
+.version-list li:has(> a:active) {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 14%, transparent) 0 0);
+}
+
+a:active {
+  opacity: 0.7;
+}
+
+button[aria-pressed='true'] {
+  background: var(--secondary-container);
+  border-color: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.icon-button {
+  background: none;
+  border: none;
+  padding: 0.25rem 0.5rem;
+}
+
+.status {
+  color: var(--muted);
+}
+
+.status.error {
+  color: var(--error);
+}
+
+/* Something that couldn't be loaded, and pages that aren't there */
+.load-problem {
+  margin: 1rem 0;
+}
+
+.load-problem .status {
+  margin: 0 0 0.75rem;
+}
+
+.not-found h1 {
+  font-size: 1.6rem;
+}
+
+/* What stands for a page's content while it loads (Placeholders.tsx) */
+
+/* At least a screen tall, so the footer isn't on screen to be pushed off it when the content arrives */
+.loading {
+  min-height: 100vh;
+}
+
+/* Shows after a moment, so what loads at once doesn't flash */
+.placeholder {
+  display: inline-block;
+  max-width: 100%;
+  background: var(--border);
+  /* takes a whole line of text, but looks like the letters in it */
+  clip-path: inset(15% 0 round 0.4rem);
+  opacity: 0.5;
+  user-select: none;
+  animation:
+    placeholder-appear 0.2s 0.15s backwards,
+    placeholder-pulse 0.9s 0.35s infinite alternate ease-in-out;
+}
+
+@keyframes placeholder-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes placeholder-pulse {
+  to {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .placeholder {
+    animation: none;
+  }
+}
+
+.placeholder-button {
+  border-color: transparent;
+  cursor: default;
+}
+
+.placeholder-field {
+  display: block;
+  height: 2.75rem;
+  margin: 0.5rem 0 1rem;
+  clip-path: inset(0 round 1.75rem);
+}
+
+.placeholder-hero {
+  display: block;
+  height: 11rem;
+  margin: 0.5rem 0 1.5rem;
+  clip-path: inset(0 round 1.25rem);
+}
+
+.chord-strip .placeholder.chord-strip-missing {
+  clip-path: inset(0.5rem 0 round 0.4rem);
+}
+
+/* Landscape has the chords in a rail beside the tab, unless they were unpinned */
+@media (orientation: landscape) {
+  .chord-strip.placeholder-chords {
+    display: none;
+  }
+}
+
+.tab-placeholder {
+  margin-top: 1rem;
+  line-height: 1.75;
+}
+
+.tab-placeholder > div {
+  min-height: 1.75em;
+}
+
+/* For screen readers only */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* App banner */
+
+.app-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.app-banner span {
+  flex: 1;
+}
+
+/* iOS's Share button, in the steps to add the site to the Home Screen */
+.share-icon {
+  width: 1.25em;
+  height: 1.25em;
+  vertical-align: -0.25em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Site header */
+
+.site-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.25rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.75rem 1rem 0;
+}
+
+.site-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.site-header nav a {
+  padding: 0.25rem 0.75rem;
+  border-radius: 1rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.site-header nav a:hover {
+  background: var(--surface);
+}
+
+/* Like the app's navigation bar: the current page gets a secondary-container pill */
+.site-header nav a[aria-current='page'] {
+  color: var(--on-secondary-container);
+  background: var(--secondary-container);
+  font-weight: 600;
+}
+
+.site-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  align-self: center;
+  font-weight: 700;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.site-name img {
+  border-radius: 0.5rem;
+}
+
+/* The links' icons only show on tablets, below */
+.site-header .nav-icon {
+  display: none;
+}
+
+/* Search from any page (Pro), in what's left of the header's row */
+.header-search {
+  flex: 1 1 14rem;
+  min-width: min(14rem, 100%);
+}
+
+/* Enter or a suggestion searches, which leaves the field more room */
+.header-search .search-box > button[type='submit'] {
+  display: none;
+}
+
+.header-search .search-box {
+  margin: 0;
+}
+
+/* Tablets: links big enough to tap, an icon over the label like the app's navigation bar */
+@media (min-width: 40rem) and (max-width: 64rem) {
+  .site-header nav a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.125rem;
+    min-width: 3.5rem;
+    min-height: 3rem;
+    padding: 0.375rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .site-header .nav-icon {
+    display: block;
+  }
+}
+
+/* Search */
+
+/* A pill like the app's Material 3 search bar */
+.search-box {
+  position: relative;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0 1rem;
+}
+
+.search-icon {
+  position: absolute;
+  left: 0.9rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  fill: var(--muted);
+  pointer-events: none;
+}
+
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 1.05rem;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 1.75rem;
+  padding: 0.65rem 1rem 0.65rem 2.75rem;
+}
+
+.search-box input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.search-box.large input {
+  font-size: 1.2rem;
+  padding: 0.9rem 1.25rem 0.9rem 3.1rem;
+  background: var(--bg);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
+.search-box.large .search-icon {
+  left: 1.1rem;
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.search-box.large > button[type='submit'] {
+  padding: 0.85rem 1.4rem;
+  font-size: 1.05rem;
+  border-radius: 1.75rem;
+}
+
+/* The field and its suggestions dropdown, which opens out of the pill as one panel */
+.search-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  --field-bg: var(--surface);
+}
+
+.search-box.large .search-field {
+  --field-bg: var(--bg);
+}
+
+.search-box .search-field input {
+  background: var(--field-bg);
+}
+
+.search-field.open input {
+  border-color: var(--primary);
+  border-bottom-color: transparent;
+  border-radius: 1.5rem 1.5rem 0 0;
+  box-shadow: none;
+}
+
+.search-suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  padding: 0 0 0.5rem;
+  background: var(--field-bg);
+  color: var(--fg);
+  border: 1px solid var(--primary);
+  border-top: none;
+  border-radius: 0 0 1.5rem 1.5rem;
+  box-shadow: 0 6px 16px rgb(0 0 0 / 0.2);
+  overflow: hidden;
+}
+
+.search-suggestions::before {
+  content: '';
+  display: block;
+  margin: 0 1rem 0.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.search-suggestions-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 0.25rem 1rem 0.25rem 1.1rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.search-suggestions-header .link-button {
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.search-suggestions ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.search-suggestions li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.9rem;
+  cursor: pointer;
+}
+
+.search-box.large .search-suggestions li {
+  padding-left: 1.1rem;
+}
+
+.search-suggestions li:hover,
+.search-suggestions li.active {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.suggestion-icon {
+  flex: none;
+  width: 1.3rem;
+  height: 1.3rem;
+  fill: var(--muted);
+}
+
+.search-box.large .suggestion-icon {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.suggestion-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.05rem;
+}
+
+/* The part already typed is plain; the completion stands out */
+.suggestion-text span {
+  color: var(--muted);
+}
+
+.suggestion-text strong {
+  font-weight: 600;
+}
+
+.suggestion-action {
+  flex: none;
+  display: flex;
+  padding: 0.4rem;
+  border: none;
+  border-radius: 50%;
+  background: none;
+}
+
+.suggestion-action svg {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: var(--muted);
+}
+
+.suggestion-action:hover {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+}
+
+.search-back {
+  display: none;
+}
+
+/* On phones an open search takes the whole screen, like Google's mobile search: a back arrow, the
+   field, and full-width suggestions covering the page */
+@media (max-width: 40rem) {
+  .search-box.open {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    margin: 0;
+    padding: calc(0.5rem + var(--safe-top)) calc(0.75rem + var(--safe-right)) 0 calc(0.25rem + var(--safe-left));
+    gap: 0.25rem;
+    align-items: flex-start;
+    background: var(--bg);
+    color: var(--fg);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .search-box.open .search-back {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 3rem;
+    padding: 0;
+  }
+
+  .search-back svg {
+    width: 1.5rem;
+    height: 1.5rem;
+    fill: var(--fg);
+  }
+
+  /* the field on one row, the suggestions on the next */
+  .search-box.open .search-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  /* the back arrow takes the magnifier's place */
+  .search-box.open .search-icon {
+    display: none;
+  }
+
+  .search-box.open .search-field input {
+    width: 100%;
+    height: 3rem;
+    padding: 0 1.1rem;
+    font-size: 1.05rem;
+    background: var(--surface);
+    border-color: var(--primary);
+    border-radius: 1.5rem;
+    box-shadow: none;
+  }
+
+  /* bleeds to both edges of the screen, under the back arrow too */
+  .search-box.open .search-suggestions {
+    position: static;
+    margin: 0.5rem -0.75rem 0 -3.25rem;
+    padding: 0 0 calc(1rem + var(--safe-bottom));
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .search-box.open .search-suggestions::before {
+    display: none;
+  }
+
+  .search-box.open .search-suggestions-header {
+    padding: 0.25rem 1.25rem;
+  }
+
+  .search-box.open .search-suggestions li {
+    padding: 0.5rem 0.75rem 0.5rem 1.25rem;
+    gap: 1rem;
+  }
+
+  .search-box.open .suggestion-icon {
+    width: 1.4rem;
+    height: 1.4rem;
+  }
+}
+
+/* Home */
+
+.hero {
+  margin: 0.5rem 0 1.5rem;
+  padding: 2rem 2rem 1.25rem;
+  border-radius: 1.75rem;
+  background: var(--hero-bg, var(--brand));
+  color: var(--hero-fg, var(--on-brand));
+}
+
+.hero.compact {
+  padding: 1.25rem 1.5rem 0.5rem;
+}
+
+.hero-title {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.hero-title img {
+  border-radius: 1rem;
+  box-shadow: 0 0 0 2px var(--hero-fg, var(--on-brand));
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: 2.25rem;
+  line-height: 1.1;
+}
+
+.hero.compact h1 {
+  font-size: 1.6rem;
+}
+
+.tagline {
+  margin: 0.25rem 0 0;
+  font-size: 1.15rem;
+}
+
+.home h2 {
+  font-size: 1.3rem;
+  margin: 1.75rem 0 0.5rem;
+}
+
+.hero-text {
+  margin: 0 0 1rem;
+  font-size: 1.05rem;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.button.large {
+  padding: 0.7rem 1.4rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.button.small {
+  padding: 0.3rem 0.8rem;
+  font-size: 0.9rem;
+}
+
+/* Favorites and Playlists: the app is the full experience */
+.library-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: 1rem;
+  background: var(--secondary-container, var(--surface));
+  color: var(--on-secondary-container, var(--fg));
+}
+
+.library-banner p a {
+  color: inherit;
+}
+
+.library-banner p {
+  flex: 1;
+  min-width: 14rem;
+  margin: 0;
+}
+
+.home-contribute {
+  margin: 1.5rem 0 0;
+  color: var(--muted);
+}
+
+@media (max-width: 40rem) {
+  .hero {
+    padding: 1.25rem 1rem 0.5rem;
+    border-radius: 1.25rem;
+  }
+
+  .hero-title img {
+    width: 48px;
+    height: 48px;
+    border-radius: 0.75rem;
+  }
+
+  .hero h1 {
+    font-size: 1.75rem;
+  }
+
+  .tagline {
+    font-size: 1rem;
+  }
+
+  /* the keyboard's search key submits; the field gets the whole width */
+  .search-box > button[type='submit'] {
+    display: none;
+  }
+
+  .search-box.large input {
+    font-size: 1.05rem;
+  }
+}
+
+.section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.features ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.feature {
+  padding: 1rem 1.1rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.feature-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0.5rem;
+  border-radius: 0.75rem;
+  fill: var(--on-primary-container);
+  background: var(--primary-container);
+}
+
+.feature h3 {
+  margin: 0.6rem 0 0.25rem;
+  font-size: 1.05rem;
+}
+
+.feature p {
+  margin: 0 0 0.4rem;
+  color: var(--muted);
+}
+
+.playlist-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.playlist-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  height: 100%;
+  padding: 0.9rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.playlist-card:hover {
+  background: var(--secondary-container);
+}
+
+.playlist-title {
+  font-weight: 600;
+}
+
+.playlist-description {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.get-app {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  margin: 2rem 0 1rem;
+  padding: 1rem 1.25rem;
+  border-radius: 1rem;
+  background: var(--surface);
+}
+
+.get-app img {
+  border-radius: 0.75rem;
+}
+
+.get-app div {
+  flex: 1;
+  min-width: 14rem;
+}
+
+.get-app h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.1rem;
+}
+
+.get-app p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Song page: one pill per tab type, scrolling sideways when they don't fit */
+.type-pills {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 1rem -1rem 0.5rem;
+  padding: 0 1rem 0.25rem;
+}
+
+.type-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.type-pills button {
+  flex: none;
+  white-space: nowrap;
+  background: none;
+}
+
+.type-pills button[aria-checked='true'],
+.type-pills button[aria-pressed='true'] {
+  background: var(--secondary-container);
+  border-color: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+}
+
+.type-pills .count {
+  margin-left: 0.2rem;
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.type-pills button[aria-checked='true'] .count {
+  color: inherit;
+}
+
+/* Song and version lists */
+
+.song-list,
+.version-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.song-list li,
+.version-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.song-list a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  align-items: baseline;
+  text-decoration: none;
+  flex: 1;
+}
+
+.song-name {
+  font-weight: 600;
+}
+
+.song-artist,
+.song-meta {
+  color: var(--muted);
+}
+
+.song-meta {
+  font-size: 0.9rem;
+}
+
+/* Search results and Popular: one song per item, with its best versions under it */
+
+.song-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.song-result {
+  border-bottom: 1px solid var(--border);
+}
+
+/* Two lines, with the rating at the right and then the button for the song's other versions */
+.result-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3.5rem;
+  padding: 0.25rem 0;
+}
+
+.result-row:has(.result-link:active) {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 14%, transparent) 0 0);
+}
+
+.result-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.song-result h3,
+.result-text .song-meta {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* a phone's headings have more room above them */
+.song-result h3 {
+  padding: 0;
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+
+.result-link {
+  color: var(--fg);
+  text-decoration: none;
+}
+
+/* the whole row opens the tab, except what sits on top of it */
+.result-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.result-text .song-artist {
+  position: relative;
+  z-index: 1;
+  text-decoration: none;
+}
+
+.result-link:hover,
+.result-text .song-artist:hover {
+  text-decoration: underline;
+}
+
+.result-rating {
+  flex: none;
+  min-width: 3.5rem;
+  text-align: right;
+}
+
+.result-rating small {
+  display: block;
+  color: var(--muted);
+}
+
+.more-versions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  width: 3.5rem;
+  padding: 0.4rem 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+}
+
+span.more-versions {
+  z-index: 0;
+}
+
+.more-versions .icon {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.more-versions[aria-expanded='true'] .icon {
+  transform: rotate(180deg);
+}
+
+.other-versions {
+  margin: 0;
+  padding: 0 0 0.25rem 1rem;
+  list-style: none;
+}
+
+.load-more {
+  margin: 1rem 0;
+  text-align: center;
+}
+
+/* Tab header and toolbar */
+
+.tab-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.tab-header .version {
+  color: var(--muted);
+  font-weight: normal;
+}
+
+.tab-header .artist {
+  margin: 0.25rem 0;
+  font-size: 1.1rem;
+}
+
+.header-rating {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.tab-header .details,
+/* One line until clicked, like the app */
+.tab-header .description {
+  margin: 0.25rem 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-header .description.expanded {
+  white-space: pre-wrap;
+}
+
+.tab-header .description.tappable {
+  cursor: pointer;
+}
+
+/* After the tab content, so it's rated once it's been seen */
+.tab-rating {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 2rem 0 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.tab-rating .summary {
+  color: var(--muted);
+}
+
+.rating-picker {
+  display: inline-flex;
+  align-items: center;
+}
+
+.rating-picker .label {
+  margin-right: 0.25rem;
+}
+
+.rating-picker .star,
+.rating-picker .star[aria-pressed='true'] {
+  background: none;
+  border: none;
+  padding: 0 0.1rem;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.rating-picker .star.filled {
+  color: var(--primary);
+}
+
+/* The user's private note, before the tab content */
+.tab-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  /* a button's height, so the tab stays put while the note loads */
+  min-height: 2.25rem;
+  margin: 0.75rem 0;
+}
+
+.tab-note .label {
+  font-weight: 600;
+}
+
+.tab-note .text {
+  flex-basis: 100%;
+  order: 1;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tab-note .status {
+  flex-basis: 100%;
+  order: 2;
+}
+
+.tab-note.editing {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tab-note.editing .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.toolbar {
+  position: sticky;
+  top: var(--safe-top);
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1rem -1rem 0;
+  padding: 0.5rem 1rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.toolbar .group {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.toolbar .value {
+  min-width: 8.5rem;
+}
+
+.toolbar input[type='range'] {
+  width: 6rem;
+}
+
+/* Chord diagrams above the toolbar. Unpinned, the wrapper disappears from layout so the toolbar
+   sticks on its own; pinned, the wrapper sticks and carries the diagrams and the toolbar with it. */
+.tab-controls {
+  display: contents;
+}
+
+.tab-controls.pinned {
+  display: block;
+  position: sticky;
+  top: var(--safe-top);
+  z-index: 1;
+  margin: 0.5rem -1rem 0;
+  padding: 0 1rem;
+  background: var(--bg);
+}
+
+.tab-controls.pinned .toolbar {
+  position: static;
+}
+
+/* The pinned wrapper sticks at the very top, so the diagrams get their spacing from padding. */
+.tab-controls.pinned .chord-strip {
+  margin-top: 0;
+  padding-top: 0.5rem;
+}
+
+.chord-strip + .toolbar {
+  margin-top: 0.25rem;
+}
+
+.chord-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin-top: 1rem;
+}
+
+.chord-strip-list {
+  flex: 1;
+  display: flex;
+  gap: 0.25rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0 0 0.25rem;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.chord-strip-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.25rem 0.4rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--fg);
+}
+
+.chord-strip-item:hover {
+  background: var(--secondary-container);
+}
+
+.chord-strip-name {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--chord);
+  white-space: nowrap;
+}
+
+.chord-strip .chord-diagram,
+.chord-strip-missing {
+  width: auto;
+  height: 5rem;
+}
+
+.chord-strip .piano {
+  width: auto;
+  height: 3.5rem;
+}
+
+.chord-strip-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3.5rem;
+  color: var(--muted);
+}
+
+.pin-button {
+  flex: none;
+  display: flex;
+  padding: 0.4rem;
+  color: var(--muted);
+}
+
+.pin-button[aria-pressed='true'] {
+  background: none;
+  border: none;
+  color: var(--chord);
+}
+
+.pin-icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+
+.pin-icon.filled {
+  fill: currentColor;
+}
+
+/* Tab content */
+
+/* `--tab-line-height` is set by the page (TabContentBlocks, from `TAB_LINE_HEIGHT`), which also scrolls by lines */
+.tab-content {
+  margin-top: 1.25rem;
+  font-family: var(--mono);
+  line-height: var(--tab-line-height);
+  /* Keep spacing, but let long lines wrap between words on narrow screens. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.block + .block {
+  margin-top: 0.75em;
+}
+
+/* A blank line in the content before this block: a new verse, in songs without [Verse] headings. */
+.block + .block.space-before {
+  margin-top: 2em;
+}
+
+/* A staff too wide for the screen is cut into rows, every string at the same column (TabContentBlocks) */
+.staff-row {
+  font-family: var(--mono);
+}
+
+.staff-row + .staff-row {
+  margin-top: 0.75em;
+}
+
+/* Measured for how many characters of tablature fit across; never seen */
+.column-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+}
+
+/* Lines with chords get room above every row (including wrapped rows) for the chords. */
+.lyric-line.has-chords {
+  line-height: calc(var(--tab-line-height) * 2);
+}
+
+/*
+ * A word (or run of spaces) with chords in it: one box that wraps as a piece, at least as wide as its
+ * chords plus a space, with the chords drawn above it in the room the line height leaves.
+ */
+.word {
+  /* An inline-block's baseline is its last line's, so the text (below the chords) lines up with the line */
+  display: inline-block;
+  /* As tall as the text, so the chords sit just above it */
+  line-height: normal;
+  /* Never wider than the line: a word too long for it wraps inside, and so do its chords */
+  max-width: 100%;
+}
+
+.word > * {
+  display: block;
+}
+
+.word-text {
+  white-space: pre-wrap;
+}
+
+/*
+ * One row of chords overhangs the line above, in the room the line height leaves for it. If the chords
+ * have to wrap onto more rows, those take room, so they push the text down rather than covering the
+ * line above.
+ */
+.word-chords {
+  margin-top: calc(var(--tab-line-height) * -1em);
+  line-height: var(--tab-line-height);
+  white-space: pre-wrap;
+}
+
+/* Room before a chord: the text up to its letter, or the chords before it, whichever is wider */
+.chord-slot {
+  display: inline-grid;
+  max-width: 100%;
+}
+
+.chord-slot > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.chord-slot-text {
+  visibility: hidden;
+  white-space: pre;
+}
+
+.chord-gap {
+  font-weight: 700;
+}
+
+.chord {
+  font: inherit;
+  font-weight: 700;
+  color: var(--chord);
+  background: none;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  text-align: left;
+  line-height: inherit;
+}
+
+.chord:hover {
+  text-decoration: underline;
+}
+
+.inline-chord {
+  padding: 0 0.1em;
+}
+
+/* Modal dialogs */
+
+.modal {
+  width: min(28rem, 92vw);
+  /* centred, so the taller of the two edges is kept clear at both */
+  max-height: calc(100% - 2rem - 2 * max(var(--safe-top), var(--safe-bottom)));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.modal::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.modal-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+}
+
+.modal header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.modal h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+/* Chord dialog: a narrower modal with its content centred, headed by the chord's name. After the
+   modal's rules, which these change. */
+
+.chord-dialog {
+  width: min(22rem, 92vw);
+}
+
+.chord-dialog .modal-content {
+  align-items: center;
+}
+
+.modal-title {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.chord-info {
+  display: flex;
+  padding: 0.5rem;
+  color: var(--muted);
+}
+
+.chord-info svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.chord-missing {
+  margin: 0;
+  text-align: center;
+}
+
+.chord-dialog header {
+  width: 100%;
+}
+
+.chord-dialog h2 {
+  font-family: var(--mono);
+  font-size: 1.5em;
+  color: var(--chord);
+}
+
+/* A tuning's name can be wider than a phone in some fonts, so the picker may be narrower than its selects */
+.chord-instrument-picker {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chord-instrument-picker select {
+  max-width: 100%;
+}
+
+.chord-instrument-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.diagram-area {
+  min-height: 12rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chord-diagram {
+  width: 11rem;
+  color: var(--fg);
+}
+
+.chord-diagram .dot {
+  fill: var(--chord);
+}
+
+.chord-diagram .finger {
+  fill: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chord-diagram .fret-number,
+.chord-diagram .string-mark,
+.chord-diagram .string-name {
+  fill: var(--fg);
+  font-size: 14px;
+}
+
+/* a row of them is drawn at about half size */
+.chord-diagram.small .fret-number,
+.chord-diagram.small .string-mark {
+  font-size: 18px;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.pager button {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pager button svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* a fixed-width label so the buttons don't move as the count changes */
+.pager span {
+  min-width: 6.5rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Printing: just the song */
+
+@media print {
+  .toolbar,
+  .pin-button,
+  .tab-actions,
+  .tab-bar > :not(.tab-title),
+  .tab-meta .icon,
+  .tab-note-card,
+  .tab-bottom,
+  .tab-float,
+  .phone-header,
+  .phone-nav,
+  .snackbar-area,
+  .tab-rating,
+  .tab-note,
+  .playlist-nav,
+  .site-header,
+  .app-banner,
+  .cast-bar,
+  .cast-problem {
+    display: none;
+  }
+
+  .tab-controls.pinned,
+  .tab-top {
+    position: static;
+  }
+
+  .chord-strip-list {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+
+  :root {
+    --chord: #000;
+    --fg: #000;
+    --bg: #fff;
+  }
+}
+
+/* Page headings with actions */
+
+.page-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+}
+
+.page-title h1 {
+  margin: 0.5rem 0;
+}
+
+.page-title + * {
+  margin-top: 0.75rem;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.actions > .full-row {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.modal .actions {
+  justify-content: flex-end;
+}
+
+button.primary,
+.button.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--on-primary);
+}
+
+.hint,
+.description {
+  color: var(--muted);
+}
+
+/* The pill button on a playlist that opens its share dialog, filled when the playlist is shared */
+.shared-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border: 1px solid var(--secondary-container);
+  border-radius: 999px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: inherit;
+}
+
+/* The same pill for a playlist that isn't shared yet */
+button.share-action {
+  background: none;
+  border-color: var(--border);
+  color: var(--fg);
+  font-weight: normal;
+}
+
+/* Marks a Tabs Lite Pro feature (components/ProBadge.tsx) */
+.pro-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  padding: 0.1em 0.55em;
+  border-radius: 0.5em;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: none;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.pro-badge.unlocked {
+  border-color: transparent;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.pro-badge svg {
+  width: 1.1em;
+  height: 1.1em;
+  fill: currentColor;
+}
+
+/* Forms */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.stack label,
+.settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+label.check,
+.settings label.check,
+label.inline {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+label.check.locked {
+  color: var(--muted);
+}
+
+input[type='text'],
+input[type='email'],
+input[type='number'],
+textarea,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.6rem;
+}
+
+/* Draw our own chevron so it sits clear of the rounded border; the native arrow
+   ignores padding in some browsers and ends up against the edge. */
+select {
+  appearance: none;
+  padding-right: 2.2rem;
+  background-image: var(--select-chevron);
+  background-position: right 0.8rem center;
+  background-size: 0.75rem 0.5rem;
+  background-repeat: no-repeat;
+}
+
+.settings fieldset {
+  display: flex;
+  flex-direction: column;
+  /* a fieldset is otherwise at least as wide as its widest select */
+  min-width: 0;
+  gap: 0.4rem;
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.settings legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+/* Playlists */
+
+.row-actions {
+  display: flex;
+  gap: 0.1rem;
+}
+
+.row-actions .icon-button {
+  color: var(--muted);
+}
+
+/* Playlist reordering: drag a row by its handle (or focus the handle and use the arrow keys). */
+.entry-list .drag-handle {
+  display: flex;
+  align-self: center;
+  margin-left: -0.5rem;
+  margin-block: -0.4rem;
+  padding: 0.4rem 0.5rem;
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.entry-list.reordering,
+.entry-list.reordering * {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.entry-list.reordering li {
+  position: relative;
+  transition: transform 150ms ease;
+}
+
+.entry-list li.dragging {
+  z-index: 2;
+  transition: none;
+  background: var(--surface);
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
+}
+
+.tab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.playlist-nav {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 2rem 0 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.playlist-nav > :last-child {
+  justify-self: end;
+}
+
+.playlist-nav > :first-child {
+  justify-self: start;
+}
+
+/* Modern font: proportional lyrics, but tablature keeps its columns */
+:root[data-font='modern'] .tab-content {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+:root[data-font='modern'] .tab-content .tablature {
+  font-family: var(--mono);
+}
+
+/* Piano chords */
+
+.piano {
+  width: min(20rem, 80vw);
+}
+
+.piano .white {
+  fill: #fff;
+  stroke: #333;
+}
+
+.piano .black {
+  fill: #222;
+  stroke: #222;
+}
+
+.piano .pressed {
+  fill: var(--chord);
+}
+
+.piano .note-label {
+  fill: var(--fg);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.piano .bass-dot {
+  fill: var(--error);
+}
+
+/* Account */
+
+.card {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+.card h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+
+.benefits {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.benefits li::marker {
+  content: '✓  ';
+  color: var(--chord);
+}
+
+.sign-in-options {
+  max-width: 24rem;
+}
+
+button.danger {
+  color: var(--error);
+}
+
+.link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--chord);
+  text-decoration: underline;
+}
+
+.qr {
+  width: min(16rem, 70vw);
+  margin: 0.5rem 0 1rem;
+}
+
+/* Segmented buttons: one choice of a few, side by side (the tuner's mode, the create page's editor) */
+
+.segmented {
+  display: flex;
+}
+
+.segmented button {
+  border-radius: 0;
+}
+
+.segmented button:first-child {
+  border-radius: 1.25rem 0 0 1.25rem;
+}
+
+.segmented button:last-child {
+  border-radius: 0 1.25rem 1.25rem 0;
+}
+
+.segmented button[aria-checked='true'],
+.segmented button[aria-pressed='true'] {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  border-color: var(--border);
+}
+
+/* Tuner */
+
+.tuner {
+  --in-tune: #2e9e6a;
+  max-width: 36rem;
+  margin: 0 auto;
+}
+
+.tuner-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* a tuning's name can be wider than a phone */
+.tuner-controls label {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tuner-controls select {
+  max-width: 100%;
+}
+
+.tuner-display {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.5rem 0 1rem;
+}
+
+.note-bubble {
+  width: 9rem;
+  height: 9rem;
+  border-radius: 50%;
+  border: 0.4rem solid var(--tuning-color);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s;
+}
+
+.note-bubble.in-tune {
+  background: color-mix(in srgb, var(--in-tune) 15%, transparent);
+}
+
+.note-name {
+  font-size: 3rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.note-name.muted,
+.note-detail {
+  color: var(--muted);
+}
+
+.note-bubble.in-tune .note-detail {
+  color: var(--in-tune);
+  font-weight: 700;
+}
+
+.cents-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.cents-label {
+  color: var(--muted);
+}
+
+.cents-track {
+  position: relative;
+  flex: 1;
+  height: 0.75rem;
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+
+.cents-center {
+  position: absolute;
+  left: calc(50% - 4%);
+  width: 8%;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--in-tune) 35%, transparent);
+}
+
+.cents-needle {
+  position: absolute;
+  top: -0.3rem;
+  bottom: -0.3rem;
+  width: 0.3rem;
+  margin-left: -0.15rem;
+  border-radius: 0.15rem;
+  background: var(--tuning-color);
+  transition: left 0.08s linear;
+}
+
+.pitch-trail {
+  width: 100%;
+  height: 4rem;
+}
+
+.pitch-trail .in-tune-band {
+  fill: color-mix(in srgb, var(--in-tune) 20%, transparent);
+}
+
+.pitch-trail polyline {
+  fill: none;
+  stroke: var(--tuning-color);
+  stroke-width: 2;
+}
+
+.tuner-status {
+  margin: 0;
+  font-size: 1.2rem;
+  text-align: center;
+}
+
+.string-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.string-chip {
+  min-width: 3rem;
+  font-weight: 600;
+}
+
+.string-chip small {
+  font-weight: normal;
+  color: var(--muted);
+  margin-left: 0.1rem;
+}
+
+.string-chip.active {
+  border-color: var(--chord);
+  box-shadow: 0 0 0 2px var(--chord) inset;
+}
+
+.string-chip.tuned {
+  background: color-mix(in srgb, var(--in-tune) 20%, transparent);
+}
+
+.string-chip.tuned::after {
+  content: ' ✓';
+  color: var(--in-tune);
+}
+
+.tuner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.tuner-settings summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tuner-settings .field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+
+.a4-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.a4-row input {
+  width: 6rem;
+}
+
+.custom-tuning-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.custom-strings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.custom-strings li {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.custom-strings .string-note {
+  min-width: 4.5rem;
+  font-family: var(--mono);
+}
+
+/* Create song / tab */
+
+.create-song-link {
+  margin-top: 1.5rem;
+  color: var(--muted);
+}
+
+/* The song a new tab is for, and the song picker */
+
+.song-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.picked-song {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.picked-song .chip {
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 0.75rem;
+  font-size: 0.85rem;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.song-picker {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg);
+}
+
+.modal .song-picker {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.song-picker .hint {
+  margin: 0;
+}
+
+.song-picker .song-search {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1.75rem;
+  padding: 0.55rem 1rem;
+}
+
+.song-picker .song-search:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.song-picker .status {
+  margin: 0;
+}
+
+.song-picker .add-song {
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 0.25rem 0;
+  color: var(--chord);
+  font-weight: 600;
+}
+
+.new-song h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.picker-results li {
+  padding: 0;
+}
+
+.picker-results button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.6rem;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 0;
+  background: none;
+  padding: 0.55rem 0;
+}
+
+.picker-results button[aria-pressed='true'] {
+  background: none;
+  color: var(--fg);
+}
+
+.picked-mark {
+  margin-left: auto;
+  color: var(--chord);
+  font-size: 0.9rem;
+}
+
+fieldset.card {
+  min-width: 0;
+}
+
+fieldset.card legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.field-row label {
+  flex: 1 1 9rem;
+}
+
+.notice {
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--chord);
+  background: var(--bg);
+}
+
+.notice p {
+  margin: 0 0 0.5rem;
+}
+
+.chord-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.markup-input {
+  width: 100%;
+  font-family: var(--mono);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+/* The create tab page (CreateTabPage.tsx): details as chips, the editor, and a bar under it */
+
+.create-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.create-title {
+  min-width: 0;
+}
+
+.create-title h1 {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.create-title .artist {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
+}
+
+.create-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.6rem;
+  flex-shrink: 0;
+}
+
+.notice-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  margin: 0.75rem 0;
+}
+
+.detail-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.detail-chip {
+  flex-shrink: 0;
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 0.5rem;
+  font-size: 0.95rem;
+}
+
+.detail-chip.needs-attention {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.create-editor {
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+
+.document-editor > .hint,
+.markup-editor > .hint {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+
+/* Measures a character of the font it's inside of */
+.ch-probe {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.doc-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-height: 12rem;
+}
+
+/* A section of text: a textarea whose lines leave room above the letters for the chords drawn there */
+.doc-section {
+  overflow-x: auto;
+}
+
+.doc-text {
+  position: relative;
+  min-width: 100%;
+  font-family: var(--mono);
+  font-size: 1rem;
+  /* room above the first line's chords */
+  padding-top: 0.2em;
+}
+
+.doc-input {
+  display: block;
+  box-sizing: content-box;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  /* LINE_HEIGHT_EM in DocumentEditor.tsx */
+  line-height: 2.8;
+  white-space: pre;
+  overflow: hidden;
+  resize: none;
+}
+
+.doc-input:focus {
+  outline: none;
+}
+
+.doc-input::placeholder {
+  color: var(--muted);
+}
+
+/* A chord, above the letter it's on: placed at that letter's column, then moved up by its own height */
+.doc-chord {
+  position: absolute;
+  transform: translateY(-100%);
+  margin-top: 0.2em;
+  white-space: nowrap;
+}
+
+.doc-chord button {
+  padding: 0;
+  border: none;
+  border-radius: 0.25rem;
+  background: none;
+  color: var(--chord);
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: grab;
+  touch-action: none;
+}
+
+.doc-chord button:hover,
+.doc-chord button:focus-visible {
+  background: color-mix(in srgb, var(--chord) 15%, transparent);
+}
+
+.doc-chord.dragging {
+  z-index: 1;
+}
+
+.doc-chord.dragging button {
+  cursor: grabbing;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+/* Where a dragged chord would be dropped */
+.doc-drop {
+  position: absolute;
+  width: 1ch;
+  height: 1.2em;
+  margin-top: 0.2em;
+  border-radius: 0.15rem;
+  background: color-mix(in srgb, var(--chord) 30%, transparent);
+  pointer-events: none;
+}
+
+/* A staff of tablature, as a grid or as text */
+.doc-staff {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin: 0.25rem 0;
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+
+.staff-grid {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 0.5rem;
+  font-family: var(--mono);
+  font-size: 1rem;
+  line-height: 1.5;
+  cursor: pointer;
+  border-radius: 0.5rem;
+}
+
+.staff-grid:focus-visible {
+  outline: 2px solid var(--primary);
+}
+
+.staff-grid pre {
+  margin: 0;
+  font: inherit;
+}
+
+.staff-cursor {
+  position: absolute;
+  margin: 0.5rem 0 0 0.5rem;
+  height: 1.5em;
+  background: color-mix(in srgb, var(--chord) 35%, transparent);
+  pointer-events: none;
+}
+
+.staff-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 1rem;
+  line-height: 1.5;
+  white-space: pre;
+  resize: vertical;
+}
+
+.staff-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 0.25rem;
+}
+
+.staff-actions .icon-button {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* The bar under the editor: chords and sections to add, or the fret pad, and the review button */
+.editor-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  /* down to the edge of the screen, with its buttons above the home indicator */
+  padding: 0.5rem 0 calc(0.5rem + var(--safe-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.chord-bar {
+  display: flex;
+  flex: 1 1 16rem;
+  min-width: 0;
+  gap: 0.4rem;
+  overflow-x: auto;
+}
+
+.chord-bar > * {
+  flex-shrink: 0;
+}
+
+.chord-bar select {
+  width: auto;
+}
+
+.chord-bar .chord-chip {
+  color: var(--chord);
+  font-weight: 700;
+}
+
+.review-button {
+  margin-left: auto;
+}
+
+.fret-pad {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.fret-pad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.fret-pad-row {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.fret-pad-row button {
+  flex: 1;
+  min-width: 0;
+  padding: 0.4rem 0;
+  border-radius: 0.5rem;
+  font-family: var(--mono);
+}
+
+.markup-editor .chord-bar {
+  flex: 0 1 auto;
+}
+
+/* The detail dialogs */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  border-radius: 0.5rem;
+  text-align: left;
+}
+
+.choices button[aria-checked='true'] {
+  background: var(--secondary-container);
+  border-color: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.choices .hint {
+  font-size: 0.85rem;
+}
+
+.sub-choices {
+  margin-left: 1.5rem;
+}
+
+.sub-choices h3 {
+  margin: 0.5rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+.capo-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.capo-stepper button {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  font-size: 1.25rem;
+}
+
+.capo-stepper output {
+  min-width: 5rem;
+  text-align: center;
+  font-size: 1.25rem;
+}
+
+.detail-text {
+  width: 100%;
+  box-sizing: border-box;
+  margin-bottom: 0.5rem;
+}
+
+/* Review before submitting */
+.review-dialog .artist {
+  margin-top: 0;
+  color: var(--muted);
+}
+
+.review-note {
+  display: block;
+  font-size: 0.85rem;
+}
+
+.review-problems {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+.review-problems li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.3rem 0;
+}
+
+.review-problems .problem > span:first-child {
+  color: var(--error);
+}
+
+.review-problems .ready > span {
+  color: var(--chord);
+}
+
+.problem-text {
+  flex: 1;
+}
+
+.review-details {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.2rem 1rem;
+  margin: 0.75rem 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.review-details dt {
+  color: var(--muted);
+}
+
+.review-details dd {
+  margin: 0;
+}
+
+.review-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.75rem 0;
+  cursor: pointer;
+}
+
+.switch-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.switch-row .hint {
+  font-size: 0.85rem;
+}
+
+.switch-row input {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+}
+
+.tab-content.preview {
+  margin-top: 0;
+}
+
+/* Privacy policy, account deletion and acknowledgements */
+.content-page {
+  max-width: 46rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.content-page h1 {
+  font-size: 1.75rem;
+}
+.content-page table {
+  border-collapse: collapse;
+  width: 100%;
+  display: block;
+  overflow-x: auto;
+}
+.content-page td,
+.content-page th {
+  padding: 0.5rem;
+  vertical-align: top;
+  /* the policy's inline borders are black, which disappears in dark mode */
+  border-color: var(--border) !important;
+}
+.content-page img {
+  max-width: 100%;
+}
+.content-page code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+
+.share-link {
+  width: 100%;
+}
+
+/* Home: browse and contribute links */
+
+.quick-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 0.75rem;
+  margin: 0 0 0.5rem;
+}
+
+.quick-link {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.quick-link:hover,
+.quick-link:focus-visible {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.quick-link svg {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0.5rem;
+  border-radius: 0.75rem;
+  fill: var(--on-primary-container);
+  background: var(--primary-container);
+}
+
+.quick-link > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-link > span > span {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* Browse pages */
+
+.letter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.letter-bar a {
+  min-width: 2.2rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  color: var(--fg);
+  text-align: center;
+  text-decoration: none;
+}
+
+.letter-bar a:hover {
+  background: var(--surface);
+}
+
+.letter-bar a[aria-current='page'] {
+  background: var(--secondary-container);
+  border-color: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+}
+
+.load-more {
+  margin: 1rem 0;
+  text-align: center;
+}
+
+/* About */
+
+.about .features h2 {
+  margin-top: 0;
+}
+
+.about .hero {
+  padding-bottom: 1rem;
+}
+
+.about .hero-title {
+  margin-bottom: 0;
+}
+
+/* The Send feedback form (Feedback.tsx) */
+.modal.feedback p {
+  margin: 0;
+}
+
+.modal.feedback small,
+.feedback-disclosure {
+  font-size: 0.85rem;
+}
+
+.feedback-screenshot {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.feedback-screenshot img {
+  max-width: 8rem;
+  height: 4rem;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+/* Footer */
+
+.site-footer {
+  max-width: 60rem;
+  margin: 2rem auto 0;
+  padding: 1rem 1rem 2rem;
+  border-top: 1px solid var(--border);
+}
+
+.site-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.site-footer a,
+.site-footer .link-button {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* Not on phones, upright or on their side, where it's more like an app's screen: Settings links to these pages */
+@media (max-width: 599.98px), (max-height: 499.98px) and (pointer: coarse) {
+  .site-footer {
+    display: none;
+  }
+}
+
+/* Offline */
+.offline-banner {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
+  background: var(--secondary-container, var(--surface));
+  color: var(--on-secondary-container, var(--fg));
+  font-size: 0.9rem;
+}
+
+/* Casting to a TV */
+
+.cast-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 0.4rem 1rem;
+  background: var(--secondary-container, var(--surface));
+  color: var(--on-secondary-container, var(--fg));
+  font-size: 0.9rem;
+}
+
+.cast-bar-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cast-bar a {
+  color: inherit;
+  font-weight: 600;
+}
+
+.cast-icon {
+  width: 1.25em;
+  height: 1.25em;
+  flex: none;
+  fill: currentColor;
+  vertical-align: middle;
+}
+
+.cast-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.status.cast-problem {
+  margin: 0.5rem 0;
+}
+
+/* Simplify chords dialog */
+
+.simplify-dialog input[type='range'] {
+  width: 100%;
+}
+
+.simplify-ends {
+  display: flex;
+  justify-content: space-between;
+  margin-top: -0.5rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.simplify-dialog .simplify-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.simplify-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* ---- Private tabs and sharing with people ---- */
+
+/* The people icon with a count, on tabs and playlists shared with specific people */
+.members-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  vertical-align: middle;
+}
+
+.tab-status {
+  margin: 0.25rem 0;
+}
+
+.private-badge,
+.pending-badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.tab-status .members-badge {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.people-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.people-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.people-list .name {
+  font-weight: 600;
+}
+
+.modal h3 {
+  margin: 0.75rem 0 0;
+  font-size: 1rem;
+}
+
+.join-invite {
+  max-width: 32rem;
+}
+
+/* A tab in a playlist shared with you that you can't open */
+.locked-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  align-items: baseline;
+  flex: 1;
+  color: var(--muted);
+}
+
+/* Tablets (`data-tablet`, which TabPage sets by the rule its text size follows): a wider autoscroll
+   speed slider, easier to set on a touch screen */
+[data-tablet] .toolbar input[type='range'] {
+  width: min(15rem, 25vw);
+}
+
+/* Landscape (TabPage: `chordRailWidth`): pinned chord diagrams in a rail at the right of the tab,
+   on screen under the toolbar, one diagram wide, or on tablets two when one column doesn't fit
+   (ChordStrip: `useRailColumns`), until the user drags the handle on its edge. */
+.tab-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+}
+
+.tab-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.chord-rail-wrapper {
+  flex: none;
+  position: sticky;
+  top: calc(var(--tab-sticky-top, 0px) + var(--safe-top));
+  margin-top: 0.5rem;
+}
+
+.chord-strip.chord-rail {
+  flex-direction: column;
+  align-items: center;
+  margin-top: 0;
+}
+
+.chord-rail .pin-button {
+  order: -1;
+}
+
+/* Between the tab and the rail, beside the first row of diagrams, so it stays put as the rail gets
+   wider and shorter */
+.chord-rail-handle {
+  position: absolute;
+  top: 3rem;
+  left: -1.25rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 4.5rem;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.chord-rail-handle::before {
+  content: '';
+  width: 0.25rem;
+  height: 3rem;
+  border-radius: 0.125rem;
+  background: var(--muted);
+}
+
+.chord-rail-handle:hover::before,
+.chord-rail-handle:active::before {
+  width: 0.375rem;
+  background: var(--fg);
+}
+
+.chord-rail .chord-strip-list {
+  display: grid;
+  grid-template-columns: repeat(var(--rail-diagrams, 1), auto);
+  gap: 0.25rem;
+  max-height: calc(100vh - var(--tab-sticky-top, 0px) - var(--safe-top) - var(--safe-bottom) - 3rem);
+  padding: 0 0.25rem 0 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+@media print {
+  .tab-body {
+    display: block;
+  }
+
+  .chord-rail-wrapper {
+    position: static;
+  }
+
+  .chord-rail-handle {
+    display: none;
+  }
+}
+
+/* Touch screens (tablets and phones): controls are at least 44px tall, the smallest comfortable touch target in
+   Apple's and Material's guidelines, and list rows 48px. Last, so it wins over the phone toolbar's smaller padding. */
+@media (pointer: coarse) {
+  button,
+  .button,
+  select,
+  summary,
+  input:not([type='checkbox'], [type='radio']) {
+    min-height: 44px;
+  }
+
+  .button,
+  .tab-actions button,
+  .toolbar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+  }
+
+  .icon-button {
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+  }
+
+  summary {
+    align-content: center;
+  }
+
+  /* a flex button drops the space between its words */
+  .toolbar .value {
+    gap: 0.3em;
+  }
+
+  .rating-picker .star {
+    min-width: 44px;
+  }
+
+  /* as tall as its button, so the tab stays put while the note loads */
+  .tab-note {
+    min-height: 44px;
+  }
+
+  /* Part of a tab, or of the text around them, so they stay the size of their text */
+  .chord,
+  .doc-chord button,
+  .link-button,
+  .shared-badge {
+    min-height: 0;
+  }
+
+  /* these reach past what's drawn instead */
+  .link-button,
+  .shared-badge,
+  .pro-badge {
+    position: relative;
+  }
+
+  .link-button::after,
+  .shared-badge::after,
+  .pro-badge::after {
+    content: '';
+    position: absolute;
+    inset: -0.75rem -0.5rem;
+  }
+
+  .tab-header .artist a,
+  .playlist-nav a:not(.button),
+  .section-title a,
+  .site-footer a,
+  .create-song-link a,
+  .home-contribute a,
+  .settings fieldset p a,
+  .library-banner p a,
+  .tab-note a,
+  .tab-rating a {
+    margin-block: -0.75rem;
+    padding-block: 0.75rem;
+  }
+
+  /* links that wrap onto more lines, each clear of the ones above and below */
+  .about-links {
+    line-height: 2.75;
+  }
+
+  .settings fieldset > a {
+    padding-block: 0.75rem;
+  }
+
+  label.check,
+  .settings label.check,
+  .switch-row {
+    min-height: 44px;
+  }
+
+  /* the choices are tall enough to need no space between them */
+  .settings fieldset {
+    gap: 0;
+  }
+
+  label.check input,
+  .switch-row input {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .site-name,
+  .letter-bar a,
+  .site-header nav a {
+    min-height: 44px;
+  }
+
+  .letter-bar a,
+  .site-header nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+  }
+
+  .search-suggestions li {
+    min-height: 48px;
+  }
+
+  .suggestion-action {
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+  }
+
+  /* List rows: the link covers its whole row, and the row's other controls sit on top of it */
+  .song-list li,
+  .version-list li {
+    position: relative;
+    align-content: center;
+    min-height: 48px;
+  }
+
+  .song-list li > a::after,
+  .version-list li > a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .song-list li > .row-actions,
+  .song-list li > .drag-handle,
+  .song-list li > .shared-badge {
+    position: relative;
+    z-index: 1;
+  }
+
+  .song-list li > .row-actions,
+  .song-list li > .shared-badge {
+    align-self: center;
+  }
+
+  /* the remove button is nearly as tall as the row, so the padding is around the song instead */
+  .entry-list li {
+    align-items: center;
+    padding-block: 0.1rem;
+  }
+
+  .entry-list li > a {
+    padding-block: 0.4rem;
+  }
+}
+
+/* An icon (Icon.tsx) */
+.icon {
+  display: block;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  fill: currentColor;
+}
+
+/* A sheet's or list's actions (ActionRow.tsx): an icon, and what it does */
+.action-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.action-list.ruled {
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.action-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.375rem 0;
+  border: none;
+  border-radius: 0.5rem;
+  background: none;
+  color: var(--fg);
+  text-align: left;
+  text-decoration: none;
+}
+
+.action-row .icon {
+  color: var(--muted);
+}
+
+.action-row small {
+  display: block;
+  color: var(--muted);
+}
+
+.action-row.danger,
+.action-row.danger .icon {
+  color: var(--error);
+}
+
+/* A field and the button that takes what's in it */
+.name-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.name-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* What just happened, for a few seconds (Snackbar.tsx), above any bars at the bottom of the screen */
+.snackbar-area {
+  position: fixed;
+  z-index: 4;
+  right: calc(0.75rem + var(--safe-right));
+  bottom: calc(0.75rem + var(--safe-bottom) + var(--bars, 0px));
+  left: calc(0.75rem + var(--safe-left));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.snackbar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: min(100%, 30rem);
+  min-height: 3rem;
+  padding: 0 0.5rem 0 1rem;
+  border-radius: 0.5rem;
+  background: var(--fg);
+  color: var(--bg);
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.3);
+  pointer-events: auto;
+}
+
+.snackbar span {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.snackbar button {
+  flex: none;
+  border: none;
+  background: none;
+  color: inherit;
+  font-weight: 700;
+}
+
+/* ---- Phones (tabLayout.ts: `PHONE_QUERIES`): upright, then on their side, then both ---- */
+
+@media (max-width: 599.98px) {
+  /* What the bars at the bottom of the screen cover, above the home indicator */
+  :root[data-nav='bar'] {
+    --bars: 4.5rem;
+  }
+
+  :root[data-nav='tab'] {
+    --bars: 4rem;
+  }
+
+  :root[data-nav='tab'][data-playlist-row] {
+    --bars: 6.75rem;
+  }
+
+  .phone-nav {
+    inset: auto 0 0;
+    height: calc(4.5rem + var(--safe-bottom));
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
+  /* Dialogs are sheets at the bottom edge, above the keyboard while it's open (Modal.tsx) */
+  .modal {
+    width: 100%;
+    max-width: none;
+    max-height: calc(100% - 3rem - var(--safe-top) - var(--keyboard, 0px));
+    margin: auto 0 var(--keyboard, 0px);
+    border-radius: 1.75rem 1.75rem 0 0;
+    animation: sheet-up 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .modal-content {
+    padding: 0 calc(1.25rem + var(--safe-right)) calc(1.25rem + var(--safe-bottom)) calc(1.25rem + var(--safe-left));
+  }
+
+  /* what to swipe down */
+  .modal-content::before {
+    content: '';
+    align-self: center;
+    width: 2rem;
+    height: 0.25rem;
+    margin-top: 0.75rem;
+    border-radius: 0.125rem;
+    background: var(--border);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (min-width: 600px) and (max-height: 499.98px) and (pointer: coarse) {
+  :root[data-nav='rail'] body {
+    padding-left: calc(4.75rem + var(--safe-left));
+  }
+
+  .phone-nav {
+    inset: 0 auto 0 0;
+    flex-direction: column;
+    width: calc(4.75rem + var(--safe-left));
+    padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+  }
+
+  /* Dialogs are sheets at the right edge, beside what they're about */
+  .modal {
+    width: calc(22.5rem + var(--safe-right));
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0 0 0 auto;
+    border-radius: 1.75rem 0 0 1.75rem;
+    animation: sheet-in 0.22s cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .modal-content {
+    padding: calc(1rem + var(--safe-top)) calc(1.25rem + var(--safe-right)) calc(1rem + var(--safe-bottom)) 1.25rem;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@media (max-width: 599.98px), (min-width: 600px) and (max-height: 499.98px) and (pointer: coarse) {
+  main {
+    padding-top: 0.25rem;
+    padding-bottom: calc(1rem + var(--bars, 0px));
+  }
+
+  /* not the open search's Back, which shows and hides by rules of its own */
+  .icon-button:not(.search-back) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    border-color: transparent;
+    border-radius: 50%;
+    background: none;
+    color: var(--fg);
+  }
+
+  /* Navigation, like the app's */
+  .phone-nav {
+    position: fixed;
+    z-index: 3;
+    display: flex;
+    background: var(--surface);
+  }
+
+  .phone-nav a {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    min-width: 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+    text-decoration: none;
+  }
+
+  .phone-nav a[aria-current='page'] {
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .nav-pill {
+    padding: 0.25rem 1.1rem;
+    border-radius: 1rem;
+  }
+
+  .phone-nav a[aria-current='page'] .nav-pill {
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+  }
+
+  .phone-nav > .icon-button {
+    align-self: center;
+    margin-top: 0.25rem;
+  }
+
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    font-weight: 600;
+  }
+
+  /* The avatar at the right of the page's heading, or Back at its left. It takes no room of its own: the headings leave it. */
+  .phone-header {
+    position: relative;
+    z-index: 1;
+    height: 0;
+  }
+
+  .phone-header > * {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.75rem;
+  }
+
+  .phone-header > [aria-label='Back'],
+  .phone-header > [aria-label='Home'] {
+    right: auto;
+    left: 0.25rem;
+  }
+
+  main h1 {
+    min-height: 2.75rem;
+    margin: 0 3rem 0.5rem 0;
+    padding: 0.4rem 0;
+    font-size: 1.5rem;
+    line-height: 1.95rem;
+  }
+
+  .phone-header:has(> [aria-label='Back'], > [aria-label='Home']) + main h1:not(.hero h1),
+  .phone-header:has(> [aria-label='Back'], > [aria-label='Home']) + main .search-page > .search-box:not(.open) {
+    margin-left: 2.5rem;
+  }
+
+  .search-page > .search-box:not(.open) {
+    margin-top: 0;
+  }
+
+  /* About's heading is in its banner, so Back gets a row above it */
+  /* the title in line with Back */
+  main .create-title h1 {
+    margin-top: 0;
+  }
+
+  .create-header-actions {
+    margin-top: 0;
+  }
+
+  main .about {
+    padding-top: 2.75rem;
+  }
+
+  main .about h1 {
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .hero h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.4rem;
+    line-height: 1.25;
+  }
+
+  /* A playlist's Share and More, in the avatar's place */
+  .page-title {
+    position: relative;
+  }
+
+  .page-title h1 {
+    flex-basis: 100%;
+    margin: 0 3rem 0 0;
+  }
+
+  .title-actions {
+    position: absolute;
+    top: 0;
+    right: -0.25rem;
+    display: flex;
+    align-items: center;
+  }
+
+  .page-title:has(.title-actions) h1 {
+    margin-right: 5.5rem;
+  }
+
+  /* Home (Pro): search first, without the banner around it */
+  .hero.compact {
+    margin: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+  }
+
+  .hero.compact .hero-title {
+    margin: 0;
+  }
+
+  .hero.compact .hero-title img,
+  .hero.compact .tagline {
+    display: none;
+  }
+
+  .hero.compact .search-box input {
+    background: var(--surface);
+    box-shadow: none;
+  }
+
+  .hero.compact .search-field {
+    --field-bg: var(--surface);
+  }
+
+  .home .quick-links {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0 -1rem;
+    padding: 0 1rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .home .quick-link {
+    flex: none;
+    min-height: 2.75rem;
+    padding: 0 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+    background: none;
+    font-size: 0.9rem;
+  }
+
+  .home .quick-link svg,
+  .home .quick-link > span > span {
+    display: none;
+  }
+
+  .home .quick-link strong {
+    font-weight: normal;
+  }
+
+  /* Songs: the name, with the artist and kind under it */
+  .entry-list li,
+  .playlists li {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+
+  .entry-list a,
+  .playlists a {
+    color: var(--fg);
+  }
+
+  .entry-list .song-name,
+  .playlists .song-name {
+    flex-basis: 100%;
+  }
+
+  .entry-list .song-artist + .song-meta::before,
+  .playlists .song-artist + .song-meta::before {
+    content: '· ';
+  }
+
+  .entry-list li > a,
+  .playlists li > a {
+    gap: 0 0.3rem;
+  }
+
+  .import-export {
+    margin-top: 1.5rem;
+  }
+
+  /* Sheets */
+  .modal {
+    border: none;
+    background: var(--surface);
+    overscroll-behavior: contain;
+  }
+
+  .modal.clear-sheet {
+    box-shadow: 0 0 24px rgb(0 0 0 / 0.25);
+  }
+
+  .modal.clear-sheet::backdrop {
+    background: none;
+  }
+
+  /* swiping, tapping outside and Back close a sheet; the button is for keyboards and screen readers */
+  .modal-close:not(:focus-visible) {
+    position: absolute;
+    width: 1px;
+    min-width: 0;
+    height: 1px;
+    min-height: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* takes no room, but its title and Close are still there for screen readers and keyboards */
+  .modal header.untitled {
+    position: absolute;
+    right: 0.75rem;
+  }
+
+  .modal header.untitled .modal-title {
+    position: absolute;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* The chord first, and under it what it's shown for */
+  .chord-dialog .modal-title {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .modal .chord-instrument-picker {
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+
+  .chord-dialog .chord-instrument-picker {
+    order: 1;
+  }
+
+  .modal .chord-instrument-picker select {
+    flex: 0 1 auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+
+  .modal .chord-instrument-picker select:first-child {
+    flex-shrink: 0;
+  }
+
+  .modal .actions .danger {
+    border-color: var(--error);
+    background: var(--error);
+    color: var(--bg);
+  }
+
+  .modal .actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    text-align: center;
+  }
+
+  .modal .actions > * {
+    justify-content: center;
+    border-radius: 1.5rem;
+  }
+
+  .modal .action-row {
+    border-radius: 0;
+  }
+
+  .modal button:not(.action-row, .icon-button, .primary, .danger, .chord-strip-item, .link-button, [aria-pressed='true']),
+  .modal select {
+    background-color: var(--bg);
+  }
+
+  /* ---- The tab screen (PhoneTab.tsx) ---- */
+  .tab-top {
+    position: sticky;
+    top: var(--safe-top);
+    z-index: 2;
+    margin: -0.25rem -1rem 0;
+    background: var(--bg);
+    transition: transform 0.25s;
+  }
+
+  .tab-bar {
+    display: flex;
+    align-items: center;
+    height: 3rem;
+    padding: 0 0.25rem;
+    transition: opacity 0.25s;
+  }
+
+  .tab-bar .tab-title {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .tab-title button {
+    display: block;
+    width: 100%;
+    padding: 0.2rem 0;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    text-align: left;
+  }
+
+  .tab-title,
+  .tab-title button,
+  .tab-title small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tab-title small {
+    display: block;
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: normal;
+  }
+
+  .tab-bar .favorite[aria-pressed='true'] {
+    border-color: transparent;
+    background: none;
+    color: var(--primary);
+  }
+
+  .tab-top .chord-strip {
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tab-meta {
+    display: flex;
+    align-items: center;
+    max-width: 100%;
+    min-height: 2.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 0.5rem;
+    background: none;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .tab-meta span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tab-meta .icon {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  .tab-meta + .loading,
+  .phone-tab .tab-placeholder,
+  .phone-tab .tab-content {
+    margin-top: 0.25rem;
+  }
+
+  .phone-tab .tab-status {
+    margin: 0 0 0.5rem;
+  }
+
+  .tab-note-card {
+    display: -webkit-box;
+    width: 100%;
+    margin-bottom: 0.5rem;
+    padding: 0.6rem 0.75rem;
+    overflow: hidden;
+    border: none;
+    border-radius: 0.65rem;
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+    font-size: 0.9rem;
+    text-align: left;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+
+  .tab-tools {
+    display: flex;
+    align-items: center;
+  }
+
+  .tab-tools .wide-only {
+    display: none;
+  }
+
+  .tab-tools .transpose {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border);
+    border-radius: 1.5rem;
+  }
+
+  .tab-tools .transpose button {
+    min-width: 2.6rem;
+    padding: 0;
+    border: none;
+    background: none;
+    font-size: 1.25rem;
+  }
+
+  .tab-tools .transpose .value {
+    min-width: 2.75rem;
+    font-size: 0.95rem;
+    font-weight: 600;
+    opacity: 1;
+  }
+
+  .tab-tools .cast-button {
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+  }
+
+  .tab-tools .cast-button[aria-pressed='true'] {
+    background: var(--secondary-container);
+  }
+
+  .tab-tools .cast-icon {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+
+  .unavailable {
+    opacity: 0.35;
+  }
+
+  .play-button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 3.75rem;
+    height: 3rem;
+    padding: 0;
+    border-radius: 1rem;
+    transition: opacity 0.25s;
+  }
+
+  .speed {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+    padding: 0 0.75rem;
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+
+  .speed input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .tab-bottom {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 2;
+    padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+    background: var(--surface);
+    transition: background-color 0.25s;
+  }
+
+  .tab-bottom .tab-tools {
+    justify-content: space-between;
+    height: 4rem;
+    padding: 0 0.6rem;
+  }
+
+  .playlist-row {
+    display: flex;
+    align-items: center;
+    height: 2.75rem;
+    padding: 0 0.25rem;
+    border-bottom: 1px solid var(--border);
+    transition: opacity 0.25s;
+  }
+
+  .playlist-row > a:not(.button) {
+    flex: 1;
+    overflow: hidden;
+    color: var(--fg);
+    font-size: 0.875rem;
+    line-height: 2.75rem;
+    text-align: center;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* on a phone's side, over the end of the tab's own column, so it's clear of the chords beside it */
+  .tab-float {
+    position: sticky;
+    bottom: calc(0.75rem + var(--safe-bottom));
+    z-index: 1;
+    display: flex;
+    justify-content: flex-end;
+    pointer-events: none;
+  }
+
+  .tab-float > * {
+    pointer-events: auto;
+  }
+
+  .tab-float .speed {
+    margin-right: 0.5rem;
+    border-radius: 1.5rem;
+    background: var(--surface);
+  }
+
+  /* Autoscrolling: only a faint pause button, and the chords if they're pinned. Still there for the keyboard, which brings the rest back. */
+  .bars-hidden .tab-top {
+    transform: translateY(-3rem);
+    pointer-events: none;
+  }
+
+  .bars-hidden .tab-top .chord-strip {
+    background: var(--bg);
+    pointer-events: auto;
+  }
+
+  .bars-hidden .tab-bar,
+  .bars-hidden .playlist-row,
+  .bars-hidden .tab-bottom .speed {
+    opacity: 0;
+  }
+
+  .bars-hidden .tab-top:not(:has(.chord-strip)) {
+    background: none;
+  }
+
+  .bars-hidden .tab-bottom {
+    border: none;
+    background: none;
+    pointer-events: none;
+  }
+
+  .bars-hidden .play-button {
+    opacity: 0.5;
+    pointer-events: auto;
+  }
+
+  .phone-tab .chord-rail-wrapper {
+    margin-top: 0;
+    transition: top 0.25s;
+  }
+
+  /* The sheets of the tab screen */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 2.75rem;
+  }
+
+  .setting-row .group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .setting-row output {
+    min-width: 1.75rem;
+    font-weight: 600;
+    text-align: center;
+  }
+
+  /* a switch, like the app's */
+  .setting-row input[role='switch'] {
+    flex: none;
+    width: 3.25rem;
+    height: 2rem;
+    margin: 0;
+    padding: 0.25rem;
+    appearance: none;
+    border-radius: 1rem;
+    background: var(--border);
+    transition: background-color 0.15s;
+  }
+
+  .setting-row input[role='switch']::before {
+    content: '';
+    display: block;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 50%;
+    background: var(--bg);
+    transition: transform 0.15s;
+  }
+
+  .setting-row input[role='switch']:checked {
+    background: var(--primary);
+  }
+
+  .setting-row input[role='switch']:checked::before {
+    transform: translateX(1.25rem);
+    background: var(--on-primary);
+  }
+
+  .chords-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .modal .chord-strip {
+    margin: 0 -1.25rem;
+  }
+
+  .modal .chord-strip-list {
+    padding: 0 0.75rem;
+    scrollbar-width: none;
+  }
+
+  .details-links {
+    margin: 0;
+  }
+
+  .facts {
+    margin: 0;
+  }
+
+  .facts > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.35rem 0;
+  }
+
+  .facts dt {
+    color: var(--muted);
+  }
+
+  .facts dd {
+    margin: 0;
+    text-align: right;
+  }
+
+  .details-description {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .modal .tab-rating {
+    margin: 0;
+  }
+}
+
+/* The smallest phones: the tab's controls still fit their row */
+@media (max-width: 349.98px) {
+  .tab-bottom .tab-tools {
+    padding: 0 0.25rem;
+  }
+
+  .tab-tools .transpose button {
+    min-width: 2.3rem;
+  }
+
+  .tab-tools .transpose .value {
+    min-width: 2.25rem;
+  }
+
+  .play-button {
+    width: 3.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .tab-top,
+  .tab-bar,
+  .tab-bottom,
+  .playlist-row,
+  .play-button,
+  .phone-tab .chord-rail-wrapper {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* the code a TV shows, on /tv */
+.tv-code {
+  font-family: monospace;
+  font-size: 1.5rem;
+  letter-spacing: 0.1em;
+}
+
+/* The TV cast page (/cast), seen from across a room: big text, no site around it, and nothing that moves on its own */
+
+.tv-cast {
+  min-height: 100vh;
+  font-size: clamp(1.25rem, 2.2vw, 2.5rem);
+}
+
+.tv-cast-code {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1em;
+  padding: 2rem;
+  text-align: center;
+}
+
+.tv-cast-code h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0;
+  font-size: 1.5em;
+}
+
+.tv-cast-code h1 img {
+  width: 1.5em;
+  height: 1.5em;
+}
+
+.tv-cast-code p {
+  margin: 0;
+}
+
+.tv-cast-code-value {
+  font-family: var(--mono);
+  font-weight: 700;
+  /* the code must fit on one line, even in a narrow window */
+  font-size: min(4em, 13vw);
+  letter-spacing: 0.1em;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
+/* The font size is set on the article from the phone's text size */
+.tv-cast-tab {
+  padding: 2vh 4vw 50vh;
+}
+
+.tv-cast-tab header h1 {
+  margin: 0;
+  font-size: 1.6em;
+}
+
+.tv-cast-tab header p {
+  margin: 0.25em 0 0;
+}
+
+/* Chords can't be tapped on a TV, so they shouldn't look like they can */
+.tv-cast-tab .chord:hover {
+  text-decoration: none;
+}
+
+.tv-cast-link {
+  margin-top: 2rem;
+}
+
+/* ---- Touches on a tab (useTabGestures.ts) ---- */
+
+/* The browser only scrolls: two fingers change the text size, and in a playlist, a sideways swipe goes to another song.
+   Everywhere else, and once the page is zoomed, its own zoom still works. */
+[data-gestures] .tab-content {
+  touch-action: pan-x pan-y;
+}
+
+[data-gestures='swipe'] .tab-content {
+  touch-action: pan-y;
+}
+
+[data-zoomed] .tab-content {
+  touch-action: auto;
+}
+
+/* ---- Page transitions (pageTransition.ts) ---- */
+
+/* Taps go to the new page, rather than being lost on the animation */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  animation-duration: 0.2s;
+}
+
+/* What stays put while the page under it changes. Only during a transition: a name makes the header a stacking context,
+   which would put its search suggestions behind the page. */
+[data-page-move] .phone-nav,
+[data-page-move] .tab-bottom {
+  view-transition-name: bottom-bar;
+}
+
+[data-page-move] .tab-top {
+  view-transition-name: top-bar;
+}
+
+[data-page-move] .site-header {
+  view-transition-name: site-header;
+}
+
+[data-page-move] {
+  --page-shift: 2rem;
+}
+
+/* the songs of a playlist are side by side, so one pushes the other out */
+[data-page-move='next'],
+[data-page-move='previous'] {
+  --page-shift: 100vw;
+}
+
+[data-page-move='back'],
+[data-page-move='previous'] {
+  --page-shift-sign: -1;
+}
+
+[data-page-move]:not([data-page-move='fade'])::view-transition-old(root) {
+  animation: page-out 0.2s ease-out both;
+}
+
+[data-page-move]:not([data-page-move='fade'])::view-transition-new(root) {
+  animation: page-in 0.2s ease-out both;
+}
+
+@keyframes page-out {
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--page-shift) * var(--page-shift-sign, 1) * -1));
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--page-shift) * var(--page-shift-sign, 1)));
+  }
+}

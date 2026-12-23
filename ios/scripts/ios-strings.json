@@ -1,0 +1,177 @@
+{
+  "ios_settings_version": {
+    "value": "Version %@",
+    "comment": "Footer of the settings screen. %@ is the app version, e.g. 4.3.0"
+  },
+  "ios_songs_selected": {
+    "value": "%lld selected",
+    "comment": "How many songs are picked to add to a playlist"
+  },
+  "ios_tab_type": {
+    "value": "Kind of tab",
+    "comment": "Accessibility label of the picker choosing which kind of tab (chords, tabs, ukulele) to list"
+  },
+  "ios_pin_chords": {
+    "value": "Pin chords",
+    "comment": "Menu toggle that shows the tab's chord diagrams in a strip above it"
+  },
+  "ios_tab_details": {
+    "value": "Tab details",
+    "comment": "Button that shows or hides the difficulty, tuning and capo fields while writing a tab"
+  },
+  "ios_tuner_instrument": {
+    "value": "Instrument",
+    "comment": "Label of the tuner's instrument picker"
+  },
+  "ios_tuner_string_number": {
+    "value": "String %lld",
+    "comment": "A string in the custom tuning editor. %lld is the string number"
+  },
+  "ios_open_in_new_window": {
+    "value": "Open in New Window",
+    "comment": "Long-press menu item on a song in a list, on an iPad: opens the tab in a window of its own"
+  },
+  "ios_plus_purchase_unavailable": {
+    "value": "Tabs Lite Pro can't be bought from the App Store right now. Check your connection, then come back to this screen.",
+    "comment": "Shown on the Tabs Lite Pro screen instead of the Subscribe button when the App Store didn't give the subscription's price"
+  },
+  "ios_plus_purchase_failed": {
+    "value": "Couldn't buy Tabs Lite Pro from the App Store. Please try again.",
+    "comment": "Shown in an alert on the Tabs Lite Pro screen after buying the subscription from the App Store failed"
+  },
+  "ios_account_title": {
+    "value": "Account",
+    "comment": "Title of the account screen, and of its entry in the settings, in the version of the app without Tabs Lite Pro"
+  },
+  "ios_account_free_prompt": {
+    "value": "Sign in with a free Tabs Lite account to rate tabs, keep notes, write your own tabs, use Smart Scroll and open what others share with you.",
+    "comment": "Shown above the sign-in options to signed out users, in the version of the app without Tabs Lite Pro"
+  },
+  "ios_pro_unavailable": {
+    "value": "Your account has Tabs Lite Pro, but this version of the app doesn't include Pro features. Your playlists here stay on this device. Pro still works everywhere else you're signed in.",
+    "comment": "Shown on the account screen to a Tabs Lite Pro subscriber, in the version of the app without Tabs Lite Pro"
+  },
+  "ios_account_delete_confirm_message_free": {
+    "value": "This permanently deletes your account and the playlists synced to it. Favorites and playlists on this device are kept. If you have a Tabs Lite Pro subscription, it isn't cancelled automatically; cancel it where you bought it.",
+    "comment": "Body of the dialog that confirms deleting the account, in the version of the app without Tabs Lite Pro"
+  },
+  "ios_search_prompt": {
+    "value": "Songs and artists",
+    "comment": "The placeholder text of the search field",
+    "translations": {
+      "it": "Canzoni e artisti"
+    }
+  },
+  "ios_search_title": {
+    "value": "Search Tabs Lite",
+    "comment": "Title in the middle of the Search tab before anything is searched for"
+  },
+  "ios_search_description": {
+    "value": "Find a song or an artist, or write a tab of your own.",
+    "comment": "Under the title in the middle of the Search tab, above a Create tab button"
+  },
+  "ios_appearance_title": {
+    "value": "Appearance",
+    "comment": "Label of the setting that chooses light or dark mode"
+  },
+  "ios_appearance_automatic": {
+    "value": "Automatic",
+    "comment": "Option of the Appearance setting that follows the iPhone's light or dark mode"
+  },
+  "ios_appearance_light": {
+    "value": "Light",
+    "comment": "Option of the Appearance setting that is always light mode"
+  },
+  "ios_appearance_dark": {
+    "value": "Dark",
+    "comment": "Option of the Appearance setting that is always dark mode"
+  },
+  "ios_autoscroll_hide_bars_description": {
+    "value": "Hide the status bar and toolbars while autoscroll is running. Tap the tab to show them for a moment.",
+    "comment": "Explanation under the setting that goes full screen while autoscroll is running"
+  },
+  "ios_account_and_pro_title": {
+    "value": "Account & Pro",
+    "comment": "Title of the screen for signing in and subscribing to Tabs Lite Pro, and of its entry in the settings"
+  },
+  "ios_create_section": {
+    "value": "Create",
+    "comment": "Heading in the settings above the buttons that create a tab or import one from a file"
+  },
+  "ios_hide_list": {
+    "value": "Hide the list",
+    "comment": "Accessibility label of the button that hides the list of songs beside a tab on an iPad"
+  },
+  "ios_show_list": {
+    "value": "Show the list",
+    "comment": "Accessibility label of the button that shows the list of songs beside a tab on an iPad"
+  },
+  "ios_tab_info": {
+    "value": "Details",
+    "comment": "Button on a tab that shows or hides who wrote it, its tuning, and rating it"
+  },
+  "ios_restore_purchases": {
+    "value": "Restore purchases",
+    "comment": "Button that looks for a Tabs Lite Pro subscription bought before with the user's App Store account"
+  },
+  "ios_restore_nothing_title": {
+    "value": "Nothing to restore",
+    "comment": "Title of the alert shown when restoring purchases found none"
+  },
+  "ios_restore_nothing_message": {
+    "value": "There's no active Tabs Lite Pro subscription on this Apple Account.",
+    "comment": "Shown in an alert when restoring purchases found none"
+  },
+  "ios_terms_of_use": {
+    "value": "Terms of use",
+    "comment": "Link to the terms of use, beside the button to subscribe"
+  },
+  "ios_subscription_terms": {
+    "value": "Tabs Lite Pro is %@ a year. It renews each year until you cancel it in your App Store subscriptions.",
+    "comment": "Under the button to subscribe. %@ is the localized yearly price, e.g. $8.99"
+  },
+  "ios_tv_search": {
+    "value": "Search",
+    "comment": "Apple TV: the search page, in the bar at the top and in its text field"
+  },
+  "ios_tv_ready_to_cast": {
+    "value": "Ready to cast. This TV is “%@” in the Cast menu of Tabs Lite.",
+    "comment": "Apple TV: how to show a tab here from a phone. %@ is the TV's name"
+  },
+  "ios_tv_remove_favorite": {
+    "value": "Remove from Favorites",
+    "comment": "Apple TV: menu item of a song in Favorites, shown by holding the select button on it"
+  },
+  "ios_tv_edit_playlist": {
+    "value": "Edit name and description",
+    "comment": "Apple TV: button on a playlist's page, and the heading of the form it opens"
+  },
+  "ios_tv_playlist_hint": {
+    "value": "Hold the select button on a song to move or remove it.",
+    "comment": "Apple TV: on a playlist's page, how to change its songs with the remote. The select button is the middle of the remote's clickpad"
+  },
+  "ios_tv_playlist_empty": {
+    "value": "To add songs, open one and choose Add to playlist.",
+    "comment": "Apple TV: on the page of a playlist with no songs"
+  },
+  "ios_tv_tuning": {
+    "value": "Tuning",
+    "comment": "Apple TV: label of the setting that picks the tuning chord diagrams are for"
+  },
+  "ios_tv_search_yours": {
+    "value": "On this Apple TV",
+    "comment": "Apple TV: heading of the songs already downloaded that match what's typed in the search field"
+  },
+  "ios_tv_account_prompt": {
+    "value": "Sign in with a free Tabs Lite account to rate tabs and open your private ones here.",
+    "comment": "Apple TV: on the account page, above the code to sign in with, in the version of the app without Tabs Lite Pro"
+  },
+  "ios_tv_delete_on_iphone": {
+    "value": "You signed in with Apple, so to delete your account, open Tabs Lite on your iPhone or iPad.",
+    "comment": "Apple TV: on the account page in place of the button to delete the account, which has to be confirmed with Apple on another device"
+  },
+  "ios_tv_manage_subscription": {
+    "value": "To change or cancel your subscription, open Settings on this Apple TV, then Users and Accounts, your name and Subscriptions.",
+    "comment": "Apple TV: on the account page of a subscriber to Tabs Lite Pro through the App Store. Use the names of the Apple TV's own settings"
+  }
+}

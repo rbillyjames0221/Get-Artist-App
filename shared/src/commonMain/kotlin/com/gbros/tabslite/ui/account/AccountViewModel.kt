@@ -1,0 +1,267 @@
+package com.gbros.tabslite.ui.account
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.gbros.tabslite.data.AccountError
+import com.gbros.tabslite.data.AccountRepository
+import com.gbros.tabslite.data.AccountUser
+import com.gbros.tabslite.data.ProPurchases
+import com.gbros.tabslite.data.StoreRestoreResult
+import com.gbros.tabslite.data.TvSignInState
+import com.gbros.tabslite.data.UiHost
+import com.gbros.tabslite.ui.common.Message
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlin.time.Instant
+
+/** What the account screen shows: signing in, Tabs Lite Pro and buying it */
+data class AccountUiState(
+    /** The signed in account's email address, or null if nobody is signed in or it has none */
+    val signedInEmail: String? = null,
+    /** Whether someone is signed in */
+    val isSignedIn: Boolean = false,
+    /** Whether the signed in account has Pro now */
+    val isPlus: Boolean = false,
+    /** Whether this edition has Pro; without it the screen is only about the account */
+    val proAvailable: Boolean = true,
+    /** Whether the account has Pro that this edition can't use, which the screen says */
+    val hasUnavailablePro: Boolean = false,
+    /** When the account's Pro entitlement expires, or null if it has none or no expiry */
+    val plusExpiresAt: Instant? = null,
+    /** Whether Pro was granted by hand with no end date, so there's no expiry to show */
+    val plusHasNoEndDate: Boolean = false,
+    /** Whether the account has a Google Play subscription, current or lapsed */
+    val hasPlaySubscription: Boolean = false,
+    /** Whether the account has an App Store subscription, current or lapsed */
+    val hasAppStoreSubscription: Boolean = false,
+
+    /** Null if Pro can't be bought in the app now */
+    val plusPrice: String? = null,
+    /** Whether to offer buying Pro on the website: only on a device without the store, as Google Play doesn't allow the link otherwise */
+    val offersWebPurchase: Boolean = false,
+    /** Whether the last Pro purchase failed or couldn't be started (not set for a cancelled one) */
+    val purchaseFailed: Boolean = false,
+    /** Whether the store has a Pro purchase on this device while the account doesn't have Pro */
+    val hasUnlinkedPurchase: Boolean = false,
+    /** Whether the user asked to restore purchases and the store has none */
+    val nothingToRestore: Boolean = false,
+    /** Progress of linking this device's purchase to the signed in account */
+    val linkState: AccountRepository.LinkState = AccountRepository.LinkState.Idle,
+    /** The address this screen last emailed a sign-in link to, or null if none was sent or the user signed out since */
+    val emailLinkSentTo: String? = null,
+
+    /**
+     * A sign-in link opened the app on a device that didn't request it, so the user needs to enter
+     * their email address to finish signing in
+     */
+    val needsEmailToFinishSignIn: Boolean = false,
+    /** Whether an account action (signing in or out, sending a sign-in link, deleting the account) is running */
+    val isBusy: Boolean = false,
+    /** The last error, or null */
+    val error: AccountError? = null,
+)
+
+/** The account screen: signing in and out, buying Pro, deleting the account, and signing in on a TV */
+class AccountViewModel(private val account: AccountRepository) : ViewModel() {
+
+    /** What this screen keeps track of itself, rather than reading from the account */
+    private data class Progress(
+        /** The trimmed address a sign-in link was last emailed to, or null */
+        val emailLinkSentTo: String? = null,
+        /** Whether a [runBusy] action is running */
+        val isBusy: Boolean = false,
+        /** The error from the last action, or null */
+        val error: AccountError? = null,
+        /** Whether the last purchase couldn't be started (nobody signed in, or the store refused) */
+        val purchaseLaunchFailed: Boolean = false,
+        /** Whether the last restore found no purchase */
+        val nothingToRestore: Boolean = false,
+    )
+
+    /** Whether this edition has Pro */
+    private val proAvailable = account.proAvailable
+
+    /** Whether Pro has to be bought on the website, for want of a store on this device */
+    private val offersWebPurchase = proAvailable && !account.isStoreInstalled
+
+    /** This screen's own [Progress] */
+    private val progress = MutableStateFlow(Progress())
+
+    /** The account as the screen shows it, apart from this screen's own [Progress] */
+    private data class Account(
+        /** The signed in user, or null */
+        val user: AccountUser?,
+        /** The account's Pro entitlement, or null if there's none or nobody is signed in */
+        val entitlement: AccountRepository.Entitlement?,
+        /** Whether the account has Pro now */
+        val isPlus: Boolean,
+        /** Whether the account has Pro that this edition can't use */
+        val hasUnavailablePro: Boolean,
+        /** Pro as the store sells it, or null until it loads or if the store isn't available */
+        val product: ProPurchases.Product?,
+        /** The store's Pro purchase on this device, or null */
+        val purchase: ProPurchases.Purchase?,
+        /** Whether the last purchase failed (not set for a cancelled one) */
+        val purchaseFailed: Boolean,
+        /** Progress of linking [purchase] to the account */
+        val linkState: AccountRepository.LinkState,
+        /** A sign-in link waiting for the user to enter their address, or null */
+        val pendingEmailLink: String?,
+    )
+
+    /** [Account], updated whenever any of the account's flows changes */
+    private val accountState = combine(
+        combine(account.currentUser, account.entitlement, account.isPlus, ::Triple),
+        combine(account.plusProduct, account.purchase, account.purchaseFailed, ::Triple),
+        combine(account.linkState, account.pendingEmailLink, account.hasUnavailablePro, ::Triple),
+    ) { (user, entitlement, isPlus), (product, purchase, purchaseFailed), (linkState, pendingEmailLink, hasUnavailablePro) ->
+        Account(user, entitlement, isPlus, hasUnavailablePro, product, purchase, purchaseFailed, linkState, pendingEmailLink)
+    }
+
+    /**
+     * The account's flows all hold a value already, so the screen starts from them, and a signed in
+     * user never sees the signed out screen first
+     */
+    private fun currentAccount() = Account(
+        user = account.currentUser.value,
+        entitlement = account.entitlement.value,
+        isPlus = account.isPlus.value,
+        hasUnavailablePro = account.hasUnavailablePro.value,
+        product = account.plusProduct.value,
+        purchase = account.purchase.value,
+        purchaseFailed = account.purchaseFailed.value,
+        linkState = account.linkState.value,
+        pendingEmailLink = account.pendingEmailLink.value,
+    )
+
+    /** What the screen shows */
+    val state: StateFlow<AccountUiState> = combine(accountState, progress, ::uiState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), uiState(currentAccount(), progress.value))
+
+    /** The screen's state from the account and this screen's [Progress] */
+    private fun uiState(account: Account, progress: Progress) = AccountUiState(
+        signedInEmail = account.user?.email,
+        isSignedIn = account.user != null,
+        isPlus = account.isPlus,
+        proAvailable = proAvailable,
+        hasUnavailablePro = account.hasUnavailablePro,
+        plusExpiresAt = account.entitlement?.expiresAt,
+        plusHasNoEndDate = account.entitlement?.hasNoEndDate ?: false,
+        hasPlaySubscription = account.entitlement?.hasPlaySubscription ?: false,
+        hasAppStoreSubscription = account.entitlement?.hasAppStoreSubscription ?: false,
+        plusPrice = account.product?.formattedPrice,
+        offersWebPurchase = offersWebPurchase,
+        purchaseFailed = account.purchaseFailed || progress.purchaseLaunchFailed,
+        hasUnlinkedPurchase = account.purchase != null && !account.isPlus,
+        nothingToRestore = progress.nothingToRestore,
+        linkState = account.linkState,
+        needsEmailToFinishSignIn = account.pendingEmailLink != null,
+        emailLinkSentTo = progress.emailLinkSentTo,
+        isBusy = progress.isBusy,
+        error = progress.error,
+    )
+
+    /** How many times the user asked for a new TV sign-in code; each change restarts [tvSignIn] */
+    private val tvCodesRequested = MutableStateFlow(0)
+
+    /** Only while a TV's screen shows it, so nothing is asked of the backend otherwise */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val tvSignIn: StateFlow<TvSignInState> = tvCodesRequested.flatMapLatest { account.tvSignIn() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), TvSignInState.Starting)
+
+    /** Starts signing in on a TV over, with a new code */
+    fun onNewTvCode() = tvCodesRequested.update { it + 1 }
+
+    /** Only offered once signed in, so the purchase is tied to the account from the start. */
+    fun subscribe(host: UiHost) {
+        val started = account.launchPurchase(host)
+        progress.update {
+            it.copy(error = if (started) null else AccountError(Message.StorePurchaseFailed), purchaseLaunchFailed = !started)
+        }
+    }
+
+    /** Finds a Pro subscription bought earlier with this device's store account */
+    fun restorePurchases() = runBusy {
+        when (account.restorePurchases()) {
+            StoreRestoreResult.Done -> {
+                if (account.purchase.value == null) progress.update { it.copy(nothingToRestore = true) }
+                null
+            }
+            StoreRestoreResult.Cancelled -> null
+            StoreRestoreResult.Failed -> AccountError(Message.StoreUnreachable)
+        }
+    }
+
+    /** Signs in with Google, showing progress and then any error */
+    fun signInWithGoogle(host: UiHost) = runBusy {
+        account.signInWithGoogle(host)
+    }
+
+    /** Signs in with the ID token and raw nonce from Sign in with Apple */
+    fun signInWithApple(idToken: String, rawNonce: String) = runBusy {
+        account.signInWithApple(idToken, rawNonce)
+    }
+
+    /** Emails a sign-in link to [email], and records the address if it was sent */
+    fun sendEmailLink(email: String) = runBusy {
+        val error = account.sendEmailSignInLink(email)
+        if (error == null) progress.update { it.copy(emailLinkSentTo = email.trim()) }
+        error
+    }
+
+    /** Finishes signing in with the pending sign-in link and the address the user entered */
+    fun finishEmailSignIn(email: String) = runBusy {
+        account.completeEmailSignInWithAddress(email)
+    }
+
+    /** Tries again to link this device's purchase to the signed in account */
+    fun retryLink() {
+        account.retryLink()
+    }
+
+    /** Signs out and forgets the address a sign-in link was sent to */
+    fun signOut() = runBusy {
+        account.signOut()
+        progress.update { it.copy(emailLinkSentTo = null) }
+        null
+    }
+
+    /** Deletes the signed in account, showing progress and then any error */
+    fun deleteAccount() = runBusy {
+        account.deleteAccount()
+    }
+
+    /** Clears [AccountUiState.error] and [AccountUiState.nothingToRestore] */
+    fun dismissError() {
+        progress.update { it.copy(error = null, nothingToRestore = false) }
+    }
+
+    /**
+     * Leaving the account screen dismisses a sign-in link still waiting for its address, so the
+     * screen isn't opened for it again
+     */
+    override fun onCleared() {
+        account.dismissPendingEmailLink()
+    }
+
+    /** [action] returns what went wrong, or null on success */
+    private fun runBusy(action: suspend () -> AccountError?) {
+        if (progress.value.isBusy) return
+        progress.update { it.copy(isBusy = true, error = null) }
+        viewModelScope.launch {
+            var error: AccountError? = null
+            try {
+                error = action()
+            } finally {
+                progress.update { it.copy(isBusy = false, error = error) }
+            }
+        }
+    }
+}

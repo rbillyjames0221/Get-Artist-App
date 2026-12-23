@@ -1,0 +1,205 @@
+import { useEffect, useState } from 'preact/hooks';
+import { CHORD_NOTATIONS, type ChordNotation } from '../model/chord';
+import { INSTRUMENTS, type ChordInstrument, type StringInstrument } from '../model/chordInstruments';
+import { NO_CUSTOMIZATION, ORIGINAL_LEVEL, QUALITIES, type ChordCustomization, type ChordQuality } from '../model/chordSimplify';
+import { isObject } from '../model/parse';
+
+/** Settings remembered per tab, like the app does (#209). */
+export interface TabSettings {
+  transpose: number;
+  /** The text size chosen for this tab; missing means the default for the screen (`defaultFontSize`). */
+  fontSize?: number;
+  scrollSpeed: number;
+}
+
+/** Chord diagrams: stringed instruments' shapes come from Firestore, piano voicings are computed. */
+export type { ChordInstrument };
+
+const THEMES = ['system', 'light', 'dark'] as const;
+export type Theme = (typeof THEMES)[number];
+const FONT_STYLES = ['mono', 'modern'] as const;
+export type FontStyle = (typeof FONT_STYLES)[number];
+const PAGE_TURNER_MODES = ['off', 'autoscroll', 'pageDown', 'lineDown'] as const;
+/** What arrow/PageDown keys (and the Bluetooth page turners that send them) do in the tab view. */
+export type PageTurnerMode = (typeof PAGE_TURNER_MODES)[number];
+const SORTS = ['dateAdded', 'songName', 'artistName'] as const;
+export type SortBy = (typeof SORTS)[number];
+
+/** Settings shared by all tabs, mirroring the app's `Preference` rows. */
+export interface Preferences {
+  useFlats: boolean;
+  /** How chord and note names are shown (H for B, or Do Re Mi). Tab content stays English. */
+  chordNotation: ChordNotation;
+  instrument: ChordInstrument;
+  /** The tuning chosen for each instrument's chord diagrams, by its notes; missing means standard. */
+  chordTunings: Partial<Record<StringInstrument, string>>;
+  theme: Theme;
+  fontStyle: FontStyle;
+  pageTurnerMode: PageTurnerMode;
+  /** Whether the chord diagrams are pinned above the tab in portrait. */
+  pinChords: boolean;
+  /** Whether the chord diagrams are pinned in a rail beside the tab in landscape: remembered apart from portrait. */
+  pinChordsLandscape: boolean;
+  /** How many chords wide the pinned chords are in landscape, in every tab; null fits them to the screen until the user chooses. */
+  pinnedChordColumns: number | null;
+  favoritesSort: SortBy;
+  /** How far chords are simplified, from 0 (majors only) to ORIGINAL_LEVEL (every chord as written). */
+  simplifyLevel: number;
+  /** Whether `chordCustomization` is on. It only applies with Tabs Lite Pro. */
+  simplifyCustom: boolean;
+  chordCustomization: ChordCustomization;
+}
+
+export const DEFAULT_TAB_SETTINGS: TabSettings = { transpose: 0, scrollSpeed: 5 };
+/** The tab text size on phones; tablets show it bigger unless the tab has its own size (`defaultFontSize`). */
+export const DEFAULT_FONT_SIZE = 15;
+const DEFAULT_PREFERENCES: Preferences = {
+  useFlats: false,
+  chordNotation: 'english',
+  instrument: 'guitar',
+  chordTunings: {},
+  theme: 'system',
+  fontStyle: 'mono',
+  pageTurnerMode: 'autoscroll',
+  pinChords: false,
+  pinChordsLandscape: true,
+  pinnedChordColumns: null,
+  favoritesSort: 'dateAdded',
+  simplifyLevel: ORIGINAL_LEVEL,
+  simplifyCustom: false,
+  chordCustomization: NO_CUSTOMIZATION,
+};
+
+export function loadTabSettings(tabId: string): TabSettings {
+  return parseTabSettings(read(`tab:${tabId}`));
+}
+
+export function saveTabSettings(tabId: string, settings: TabSettings): void {
+  write(`tab:${tabId}`, settings);
+}
+
+export function loadPreferences(): Preferences {
+  return parsePreferences(read('preferences'));
+}
+
+/**
+ * Stored settings, with the default for each one that's missing or isn't a value this version
+ * knows: another version of the page may have stored it.
+ */
+export function parsePreferences(value: unknown): Preferences {
+  const stored = isObject(value) ? value : {};
+  const defaults = DEFAULT_PREFERENCES;
+  const level = stored.simplifyLevel;
+  const columns = stored.pinnedChordColumns;
+  return {
+    useFlats: bool(stored.useFlats, defaults.useFlats),
+    chordNotation: oneOf(CHORD_NOTATIONS, stored.chordNotation, defaults.chordNotation),
+    instrument: oneOf(
+      INSTRUMENTS.map((i) => i.id),
+      stored.instrument,
+      defaults.instrument,
+    ),
+    chordTunings: isObject(stored.chordTunings) ? Object.fromEntries(Object.entries(stored.chordTunings).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {},
+    theme: oneOf(THEMES, stored.theme, defaults.theme),
+    fontStyle: oneOf(FONT_STYLES, stored.fontStyle, defaults.fontStyle),
+    pageTurnerMode: oneOf(PAGE_TURNER_MODES, stored.pageTurnerMode, defaults.pageTurnerMode),
+    pinChords: bool(stored.pinChords, defaults.pinChords),
+    pinChordsLandscape: bool(stored.pinChordsLandscape, defaults.pinChordsLandscape),
+    pinnedChordColumns: typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 ? columns : defaults.pinnedChordColumns,
+    favoritesSort: oneOf(SORTS, stored.favoritesSort, defaults.favoritesSort),
+    simplifyLevel: typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= ORIGINAL_LEVEL ? level : defaults.simplifyLevel,
+    simplifyCustom: bool(stored.simplifyCustom, defaults.simplifyCustom),
+    chordCustomization: parseCustomization(stored.chordCustomization),
+  };
+}
+
+function parseCustomization(value: unknown): ChordCustomization {
+  if (!isObject(value)) return NO_CUSTOMIZATION;
+  const qualities = (list: unknown): ChordQuality[] => (Array.isArray(list) ? list : []).filter((q): q is ChordQuality => QUALITIES.includes(q));
+  return {
+    added: qualities(value.added),
+    removed: qualities(value.removed),
+    keepBass: typeof value.keepBass === 'boolean' ? value.keepBass : null,
+    // false was once the default, stored without the user choosing it
+    keepRepeats: value.keepRepeats === true ? true : null,
+  };
+}
+
+export function parseTabSettings(value: unknown): TabSettings {
+  const stored = isObject(value) ? value : {};
+  const number = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const settings: TabSettings = {
+    transpose: number(stored.transpose) ?? DEFAULT_TAB_SETTINGS.transpose,
+    scrollSpeed: number(stored.scrollSpeed) ?? DEFAULT_TAB_SETTINGS.scrollSpeed,
+  };
+  const fontSize = number(stored.fontSize);
+  return fontSize === undefined ? settings : { ...settings, fontSize };
+}
+
+const bool = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback);
+
+function oneOf<T>(allowed: readonly T[], value: unknown, fallback: T): T {
+  return allowed.find((a) => a === value) ?? fallback;
+}
+
+export function savePreferences(preferences: Preferences): void {
+  write('preferences', preferences);
+  applyTheme(preferences);
+  preferenceListeners.forEach((l) => l(preferences));
+}
+
+const preferenceListeners = new Set<(p: Preferences) => void>();
+
+/** Calls `listener` whenever preferences are saved. Returns an unsubscribe function. */
+export function subscribePreferences(listener: (p: Preferences) => void): () => void {
+  preferenceListeners.add(listener);
+  return () => preferenceListeners.delete(listener);
+}
+
+export function updatePreferences(change: Partial<Preferences>): Preferences {
+  const next = { ...loadPreferences(), ...change };
+  savePreferences(next);
+  return next;
+}
+
+/** The preferences, kept up to date, and `updatePreferences` to change them. */
+export function usePreferences(): [Preferences, (change: Partial<Preferences>) => void] {
+  const [preferences, setPreferences] = useState(loadPreferences);
+  useEffect(() => subscribePreferences(setPreferences), []);
+  return [preferences, updatePreferences];
+}
+
+/** The page background (`--bg` in style.css) in each theme, which the browser's status bar matches */
+export const THEME_COLORS = { light: '#fffbff', dark: '#1e1b16' } as const;
+
+/** Applies the theme and font style to the page (`data-theme` / `data-font` on <html>), and the theme to the browser's status bar. */
+export function applyTheme(preferences: Preferences = loadPreferences()): void {
+  const root = document.documentElement;
+  if (preferences.theme === 'system') delete root.dataset.theme;
+  else root.dataset.theme = preferences.theme;
+  root.dataset.font = preferences.fontStyle;
+  // index.html has one of these per system theme, and the browser picks by the system's: a chosen theme sets both
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    const system = meta.media.includes('dark') ? 'dark' : 'light';
+    meta.content = THEME_COLORS[preferences.theme === 'system' ? system : preferences.theme];
+  }
+}
+
+const PREFIX = 'tabslite:';
+
+function read(key: string): unknown {
+  try {
+    const raw = localStorage.getItem(PREFIX + key);
+    return raw ? JSON.parse(raw) : undefined;
+  } catch {
+    return undefined; // storage disabled or corrupt: fall back to defaults
+  }
+}
+
+function write(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  } catch {
+    // storage full or disabled: settings just won't persist
+  }
+}

@@ -1,0 +1,325 @@
+import UIKit
+import XCTest
+
+/// The main flows through the app, on the fake ViewModels and sample data (`-fakes`), so they don't depend on
+/// the network. `ios/scripts/screenshots.sh` covers the app on the real backends.
+final class MainFlowsUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    /// How long to wait for something to appear: CI's iPad simulator can take several seconds to answer each
+    /// query (and the app doesn't always report being idle there), so 10 seconds can mean only one or two tries
+    private static let wait: TimeInterval = 30
+
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func launch(_ arguments: String...) {
+        app.launchArguments = ["-fakes"] + arguments
+        app.launch()
+    }
+
+    private func text(containing fragment: String) -> XCUIElement {
+        app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", fragment)).firstMatch
+    }
+
+    func testTabBarShowsEveryPage() {
+        launch()
+        // iPad (iPadOS 18's tab bar at the top) shows the tabs as buttons named for their icons, with the last ones
+        // behind "Next Page" when they don't fit; iPhone has a tab bar
+        let icons = ["heart", "flame", "music.note.list", "tuningfork", "magnifyingglass"]
+        for (index, icon) in icons.enumerated() {
+            // the search tab has a button of its own beside the others, named Search
+            let named = NSPredicate(format: "identifier == %@ OR (%@ == 'magnifyingglass' AND label == 'Search')", icon, icon)
+            let item = isPad ? app.buttons.matching(named).firstMatch : app.tabBars.buttons.element(boundBy: index)
+            if isPad, !item.waitForExistence(timeout: 5), app.buttons["Next Page"].exists {
+                app.buttons["Next Page"].tap()
+            }
+            XCTAssertTrue(item.waitForExistence(timeout: Self.wait), "no tab for \(icon)")
+            item.tap()
+        }
+    }
+
+    func testSettingsOpenFromTheGearAndClose() {
+        launch()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: Self.wait), "Favorites has no Settings button")
+        settings.tap()
+        let advanced = app.buttons["Advanced settings"].firstMatch
+        XCTAssertTrue(advanced.waitForExistence(timeout: Self.wait), "the settings didn't open")
+        app.buttons["Done"].firstMatch.tap()
+        waitUntilGone(advanced)
+    }
+
+    /// With the bars hidden and the autoscroll button invisible, tapping the tab brings them back, which is the only
+    /// way to stop
+    func testTappingTheTabShowsTheHiddenAutoscrollButton() throws {
+        // they hide again after 4 seconds, which can pass before the CI iPad simulator answers a query
+        try XCTSkipIf(isPad)
+        launch("-pro", "-hiddenAutoscroll", "-route", "tabslite://tab/sample-amazing-grace")
+        let play = app.buttons["Play"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: Self.wait))
+        let button = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: play.frame.midX, dy: play.frame.midY))
+        play.tap()
+        let back = app.navigationBars.buttons.firstMatch
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: back)
+        waitForExpectations(timeout: Self.wait)
+
+        // tapped by its place: looking for the pause button takes CI's simulator longer than it stays. While it's
+        // hidden, a tap there goes through to the tab, so this only pauses if the first tap showed it.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)).tap()
+        button.tap()
+        XCTAssertTrue(play.waitForExistence(timeout: Self.wait), "tapping the tab didn't show the pause button")
+    }
+
+    /// On an iPad in landscape: the tab beside the list, then with the list hidden to play
+    func testTheListBesideTheTabHides() throws {
+        try XCTSkipUnless(isPad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("-route", "tabslite://entry/1")
+        XCTAssertTrue(text(containing: "Verse").waitForExistence(timeout: Self.wait))
+        keepScreenshot("ipad-landscape-list-and-tab")
+        app.buttons["Hide the list"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Show the list"].firstMatch.waitForExistence(timeout: Self.wait))
+        keepScreenshot("ipad-landscape-tab")
+    }
+
+    func testSearchResultLeadsToItsVersions() {
+        launch("-route", "tabslite://search/amazing%20grace")
+        let song = app.staticTexts["Amazing Grace"].firstMatch
+        XCTAssertTrue(song.waitForExistence(timeout: Self.wait))
+        song.tap()
+        let versions = text(containing: "good for beginners")
+        // the iPad simulator can drop a tap while the app is still settling, so tap once more if nothing opened
+        if !versions.waitForExistence(timeout: Self.wait), song.exists {
+            song.tap()
+        }
+        XCTAssertTrue(versions.waitForExistence(timeout: Self.wait))
+    }
+
+    func testTabLinkShowsTheTab() {
+        launch("-route", "tabslite://tab/sample-amazing-grace")
+        XCTAssertTrue(text(containing: "Verse").waitForExistence(timeout: Self.wait))
+    }
+
+    /// The next song replaces the one showing, in the same place in the navigation stack
+    func testNextShowsThePlaylistsNextSong() {
+        // Favorites: Amazing Grace, then Scarborough Fair, by what their descriptions say
+        launch("-route", "tabslite://entry/1")
+        XCTAssertTrue(text(containing: "Simple open chords").waitForExistence(timeout: Self.wait))
+        app.buttons["Next"].firstMatch.tap()
+        XCTAssertTrue(text(containing: "Dorian feel").waitForExistence(timeout: Self.wait), "the next song didn't open")
+        XCTAssertFalse(text(containing: "Simple open chords").exists)
+    }
+
+    /// In landscape the pinned chords go down the side, and dragging their edge makes them more chords wide
+    func testPinnedChordsAreResizedInLandscape() throws {
+        // an iPad shows the tab beside the list, which leaves it too narrow for them to go down the side
+        try XCTSkipIf(isPad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("-pinChords", "-route", "tabslite://tab/sample-amazing-grace")
+        let handle = app.descendants(matching: .any).matching(identifier: "pinned-chords-width").firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: Self.wait), "the pinned chords aren't at the side")
+        XCTAssertEqual(handle.value as? String, "1 chord wide")
+        keepScreenshot("pinned-chords-landscape")
+
+        // a chord and the space beside it are 68 points
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: -136, dy: 0)))
+        expectation(for: NSPredicate(format: "value == %@", "3 chords wide"), evaluatedWith: handle)
+        waitForExpectations(timeout: Self.wait)
+        keepScreenshot("pinned-chords-landscape-wide")
+
+        // the tab still scrolls beside them. Dragged on the tab itself: `swipeUp()` did nothing on iOS 26,
+        // where the tab bar floats over the middle of the screen.
+        let description = text(containing: "Simple open chords")
+        let top = description.frame.minY
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.7))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.2)))
+        XCTAssertLessThan(description.frame.minY, top - 50, "the tab didn't scroll")
+        keepScreenshot("pinned-chords-landscape-scrolled")
+
+        // dragged shut, past the last chord, they're unpinned (ANDROID-71)
+        let edge = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        edge.press(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 250, dy: 0)))
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: handle)
+        waitForExpectations(timeout: Self.wait)
+    }
+
+    /// Opening a sheet lays the tab out again, which must not go on forever
+    func testASheetOpensOverThePinnedChordsInLandscape() throws {
+        try XCTSkipIf(isPad)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        launch("-pinChords", "-route", "tabslite://tab/sample-amazing-grace", "-openSheet", "simplify")
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: Self.wait), "the simplify sheet didn't open")
+    }
+
+    /// Screenshots CI uploads with the others (`ios.yml`), for what `screenshots.sh` can't do, like turning the phone
+    private func keepScreenshot(_ name: String) {
+        // the screen's, since the app's is cut off when the phone is turned
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// A playlist's row on the Playlists page (`SampleData`'s "Campfire"), whose label has its title and
+    /// description. `-tab` opens the page directly, so this works with the iPhone's tab bar and the iPad's sidebar.
+    private func campfireRow(containing fragment: String = "Campfire") -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS[c] %@", "Campfire", fragment)).firstMatch
+    }
+
+    /// Opens a playlist and checks it shows its title and description, then that opening it, Edit and Done, and
+    /// going back leave them as they were. The fake playlist's state arrives a moment after the screen opens, as
+    /// the real ViewModel's does, so fields seeded from the empty first state would save over the playlist.
+    func testPlaylistOpensFromThePlaylistsPage() {
+        launch("-tab", "playlists")
+        let row = campfireRow()
+        XCTAssertTrue(row.waitForExistence(timeout: Self.wait), "the Campfire playlist isn't on the Playlists page")
+        row.tap()
+
+        let title = app.textFields.matching(NSPredicate(format: "value == %@", "Campfire")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "the playlist's title isn't shown")
+        let description = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "Easy songs everyone knows")).firstMatch
+        XCTAssertTrue(description.waitForExistence(timeout: Self.wait), "the playlist's description isn't shown")
+
+        let edit = app.navigationBars.buttons["Edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: Self.wait))
+        edit.tap()
+        app.navigationBars.buttons["Done"].tap()
+        XCTAssertTrue(title.waitForExistence(timeout: Self.wait), "Edit and Done changed the playlist's title")
+
+        app.navigationBars.buttons["Playlists"].firstMatch.tap()
+        XCTAssertTrue(campfireRow(containing: "Easy songs everyone knows").waitForExistence(timeout: Self.wait), "opening the playlist changed its title or description")
+    }
+
+    /// While casting, the toolbar leaves room for the title, so favoriting and adding to a playlist are in the menu
+    func testCastRemoteHasFavoriteAndAddToPlaylistInItsMenu() {
+        launch("-pro", "-casting", "-route", "tabslite://tab/sample-amazing-grace")
+        let menu = app.buttons["More"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: Self.wait))
+        XCTAssertFalse(app.navigationBars.buttons["Add to playlist"].exists)
+        menu.tap()
+        let remove = app.buttons["Remove from favorites"]
+        XCTAssertTrue(remove.waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(app.buttons["Add to playlist"].exists)
+        remove.tap()
+        waitUntilGone(remove)
+        menu.tap()
+        XCTAssertTrue(app.buttons["Add to favorites"].waitForExistence(timeout: Self.wait))
+    }
+
+    /// The Cast button's picker connects to a TV browser with the code it shows, and closes
+    func testCastsToATvBrowserWithItsCode() {
+        launch("-pro", "-route", "tabslite://tab/sample-amazing-grace")
+        let cast = app.buttons["castButton"].firstMatch
+        XCTAssertTrue(cast.waitForExistence(timeout: Self.wait))
+        cast.tap()
+        let code = app.textFields["castCode"]
+        XCTAssertTrue(code.waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(app.buttons["Bedroom"].exists)
+        code.tap()
+        code.typeText("ABC234")
+        app.buttons["Connect"].tap()
+        waitUntilGone(code)
+        XCTAssertTrue(text(containing: "Showing on TV").waitForExistence(timeout: Self.wait))
+    }
+
+    /// The message offering to calibrate chord following opens the calibration panel
+    func testMessageOffersToCalibrateChordFollowing() throws {
+        // the message hides after 10 seconds, which can pass before the CI iPad simulator answers a query
+        try XCTSkipIf(isPad)
+        launch("-chordCalibration", "offered", "-route", "tabslite://tab/sample-amazing-grace")
+        let calibrate = app.buttons["Calibrate"]
+        XCTAssertTrue(calibrate.waitForExistence(timeout: Self.wait), "the message doesn't offer to calibrate")
+        calibrate.tap()
+        allowMicrophoneIfAsked()
+        XCTAssertTrue(app.buttons["Next chord"].waitForExistence(timeout: Self.wait), "the calibration panel didn't open")
+    }
+
+    /// The calibration panel's Done finishes once there are enough chord changes
+    func testCalibratingChordFollowing() {
+        launch("-chordCalibration", "calibrating", "-route", "tabslite://tab/sample-amazing-grace")
+        allowMicrophoneIfAsked()
+        let next = app.buttons["Next chord"]
+        XCTAssertTrue(next.waitForExistence(timeout: Self.wait), "the calibration panel isn't shown")
+        keepScreenshot("chord-calibration")
+        let done = app.buttons["Done"]
+        XCTAssertFalse(done.isEnabled, "Done is enabled before there's enough to calibrate from")
+        // the fakes start two chord changes in, and need six
+        for _ in 0..<4 { next.tap() }
+        XCTAssertTrue(text(containing: "Tap Done").waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(done.isEnabled)
+        done.tap()
+        XCTAssertTrue(text(containing: "tuned to your playing").waitForExistence(timeout: Self.wait))
+        XCTAssertFalse(next.exists)
+    }
+
+    /// Following chords asks for the microphone, unless the simulator already allowed it
+    private func allowMicrophoneIfAsked() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 5) { allow.tap() }
+    }
+
+    // MARK: sharing with people
+
+    /// `SampleData.inviteSecret`: the fakes' invite secret
+    private let inviteSecret = "fakeInviteSecret0123456789abcdefghijklmnopq"
+
+    private func waitUntilGone(_ element: XCUIElement) {
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
+        waitForExpectations(timeout: Self.wait)
+    }
+
+    func testInviteLinkJoinsAPrivateTab() {
+        launch("-route", "tabslite://tab/sample-river-pray?invite=\(inviteSecret)")
+        let join = app.buttons["join-button"]
+        XCTAssertTrue(join.waitForExistence(timeout: Self.wait))
+        // the name starts as the account's
+        XCTAssertEqual(app.textFields["join-name"].value as? String, "Sam")
+        join.tap()
+        waitUntilGone(join)
+        XCTAssertTrue(text(containing: "Verse").waitForExistence(timeout: Self.wait))
+    }
+
+    func testClosedJoinSheetReopensFromThePlaylist() {
+        launch("-route", "tabslite://playlist/choir-practice?invite=\(inviteSecret)")
+        let join = app.buttons["join-button"]
+        XCTAssertTrue(join.waitForExistence(timeout: Self.wait))
+        app.buttons["Close"].firstMatch.tap()
+        waitUntilGone(join)
+        // the playlist can't be read until the user joins it
+        let reopen = app.buttons["Join"]
+        XCTAssertTrue(reopen.waitForExistence(timeout: Self.wait))
+        reopen.tap()
+        XCTAssertTrue(join.waitForExistence(timeout: Self.wait))
+        join.tap()
+        XCTAssertTrue(text(containing: "Choir practice").waitForExistence(timeout: Self.wait))
+    }
+
+    func testAuthorRemovesSomeoneFromAPrivateTab() {
+        launch("-pro", "-route", "tabslite://tab/sample-wayfaring-stranger", "-openSheet", "shareTab")
+        let ada = app.buttons["Remove Ada"]
+        XCTAssertTrue(ada.waitForExistence(timeout: Self.wait))
+        XCTAssertTrue(app.buttons["Remove Grace"].exists)
+        ada.tap()
+        waitUntilGone(ada)
+        XCTAssertTrue(app.buttons["Remove Grace"].exists)
+    }
+
+    func testPlaylistShareSheetListsWhoItsSharedWith() {
+        launch("-pro", "-tab", "playlists", "-route", "tabslite://myplaylist/2", "-openSheet", "sharePlaylist")
+        let ben = app.buttons["Remove Ben"]
+        XCTAssertTrue(ben.waitForExistence(timeout: Self.wait))
+        ben.tap()
+        waitUntilGone(ben)
+        XCTAssertTrue(app.buttons["Remove Grace"].exists)
+    }
+}

@@ -1,0 +1,78 @@
+// The fakes' copies of what the Kotlin UI states work out from their other fields (the fields marked "Kotlin's"
+// in UiStates.swift). The app takes those values from the Kotlin state; the fakes have no Kotlin state, so each
+// fake calls `fillDerivedValues()` on the state it hands out. Nothing here runs in the app on the Kotlin code.
+import Foundation
+
+extension TabUiState {
+    mutating func fillDerivedValues() {
+        autoscroll.systemBarsHidden = autoscroll.hideSystemBars && !autoscroll.paused
+        autoscroll.delayMs = FakeAutoscrollSpeed.delayMs(sliderPosition: autoscroll.sliderPosition)
+
+        let proAvailable = chords.proAvailable
+        chords.instrumentOptions = Instrument.allCases.filter { proAvailable || !$0.isPlus }
+        chords.tuningOptions = ChordTuning.all(chords.instrument).filter { proAvailable || !$0.isPlus }
+
+        let simplify = chords.simplify
+        let customization = simplify.customization
+        let customizing = simplify.customize && simplify.isPlus
+        let simplifies = simplify.level < SimplifyChordsUiState.originalLevel
+        chords.simplify.isCustom = customizing
+            && (!customization.added.isEmpty || !customization.removed.isEmpty || customization.keepBass != nil || customization.keepsRepeats(level: simplify.level) == simplifies)
+        chords.simplify.active = simplifies || (customizing && (!customization.removed.isEmpty || !customization.keepsRepeats(level: simplify.level)))
+        chords.simplify.showCustomize = simplify.proAvailable
+
+        wantsMicrophone = calibration != nil || (autoscroll.mode == .followChords && !autoscroll.paused)
+        showRating = tab?.isPrivate != true
+        sharesPrivateTab = tab?.isPrivate == true
+    }
+}
+
+/// `autoscrollDelayMs()`: the autoscroll speed curve, a power curve from 78.5 ms just above 0, through (0.5, 17.2),
+/// to (1, 1.8); nil (stopped) at 0
+enum FakeAutoscrollSpeed {
+    private static let minDelayMs = 1.8
+    private static let middleDelayMs = 17.2
+    private static let maxDelayMs = 78.5
+    private static let curveExponent = log2((maxDelayMs - minDelayMs) / (middleDelayMs - minDelayMs))
+
+    static func delayMs(sliderPosition: Double) -> Double? {
+        if sliderPosition <= 0 { return nil }
+        let distanceFromFastest = 1 - min(sliderPosition, 1)
+        return minDelayMs + (maxDelayMs - minDelayMs) * pow(distanceFromFastest, curveExponent)
+    }
+}
+
+extension JoinUiState {
+    mutating func fillDerivedValues() {
+        let waiting: Bool
+        switch status {
+        case .idle, .failed: waiting = true
+        case .checking, .joining, .joined: waiting = false
+        }
+        canJoin = isSignedIn && SharingRules.isValidName(name) && waiting
+    }
+}
+
+extension TunerUiState {
+    mutating func fillDerivedValues() {
+        showA4 = proAvailable
+    }
+}
+
+extension TuningPickerUiState {
+    mutating func fillDerivedValues() {
+        let proAvailable = self.proAvailable
+        let isPlus = self.isPlus
+        shownInstruments = Set(TunerInstrument.allCases.filter { proAvailable || !$0.isPlus })
+        presets = Dictionary(grouping: TuningPresets.all.filter { proAvailable || $0.isAvailable(isPlus: isPlus) }, by: \.instrument)
+        showCustomTunings = proAvailable
+        listedCustomTunings = showCustomTunings ? Dictionary(grouping: customTunings, by: \.instrument) : [:]
+    }
+}
+
+extension AdvancedSettingsUiState {
+    mutating func fillDerivedValues() {
+        showProSettings = proAvailable
+        if !signedIn { autoscrollMode = .timed }
+    }
+}

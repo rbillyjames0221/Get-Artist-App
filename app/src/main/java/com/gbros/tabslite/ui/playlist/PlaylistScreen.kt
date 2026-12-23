@@ -1,0 +1,341 @@
+package com.gbros.tabslite.ui.playlist
+
+import com.gbros.tabslite.ui.common.SongSelectionAddDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import com.gbros.tabslite.ui.common.FeedbackSheet
+import com.gbros.tabslite.ui.common.InviteLinksChoice
+import com.gbros.tabslite.ui.common.RemovePersonDialog
+import com.gbros.tabslite.ui.common.supportEmailUri
+import com.gbros.tabslite.utilities.Screenshot
+import com.gbros.tabslite.utilities.tryOpenUri
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
+import com.gbros.tabslite.R
+import com.gbros.tabslite.appContainer
+import com.gbros.tabslite.data.playlist.PlaylistEntry
+import com.gbros.tabslite.ui.common.SongSelectionActions
+import com.gbros.tabslite.ui.common.SongSelectionTopBar
+import com.gbros.tabslite.ui.common.PhoneAndTabletPreviews
+import com.gbros.tabslite.ui.common.TabListDetail
+import com.gbros.tabslite.ui.common.TabPane
+import com.gbros.tabslite.ui.common.TabTarget
+import com.gbros.tabslite.utilities.UsageMetrics.TabSource
+import com.gbros.tabslite.ui.common.UserMessageSnackbarHost
+import com.gbros.tabslite.ui.common.stringRes
+import com.gbros.tabslite.ui.common.sendLink
+import com.gbros.tabslite.ui.theme.AppTheme
+import kotlinx.serialization.Serializable
+
+/** One of the user's playlists */
+@Serializable
+data class PlaylistRoute(val playlistId: Int)
+
+/** Opens the user's playlist with [playlistId] */
+fun NavController.navigateToPlaylist(playlistId: Int) {
+    navigate(PlaylistRoute(playlistId))
+}
+
+/** Registers the playlist screen's destination */
+fun NavGraphBuilder.playlistScreen(
+    onNavigateToTabByPlaylistEntryId: (Int) -> Unit,
+    onNavigateToAccount: () -> Unit,
+    onNavigateBack: () -> Unit,
+    /** Shows a tab beside the playlist on a wide window */
+    tabPane: TabPane? = null,
+) {
+    composable<PlaylistRoute> { navBackStackEntry ->
+        val playlistId = navBackStackEntry.toRoute<PlaylistRoute>().playlistId
+        val context = LocalContext.current
+        val app = context.appContainer
+        val viewModel = viewModel { PlaylistViewModel(playlistId, app.playlists, app.account, app.feedback) }
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        // sent from here, with the current activity, once the ViewModel made the link
+        LaunchedEffect(state.linkToSend) {
+            state.linkToSend?.let { link ->
+                sendLink(context, link, state.title)
+                viewModel.onLinkSent()
+            }
+        }
+        val actions = remember(viewModel) {
+            PlaylistActions(
+                onTitleChange = viewModel::titleChanged,
+                onDescriptionChange = viewModel::descriptionChanged,
+                onMoveEntry = viewModel::moveEntry,
+                onRemoveEntry = viewModel::entryRemoved,
+                onDeletePlaylist = viewModel::playlistDeleted,
+                onUserMessageShown = viewModel::onUserMessageShown,
+                onSendFeedback = viewModel::sendFeedback,
+            )
+        }
+        val sharingActions = remember(viewModel) {
+            PlaylistSharingActions(
+                onShareWithLink = viewModel::share,
+                onStopSharing = viewModel::stopSharing,
+                onInvite = viewModel::invite,
+                onLoadPeople = viewModel::loadPeople,
+                onRemoveMember = viewModel::askToRemoveMember,
+                onConfirmRemoveMember = viewModel::onRemoveMemberConfirmed,
+                onDismissRemoveMember = viewModel::onRemoveMemberDismissed,
+                onDismissError = viewModel::dismissShareError,
+            )
+        }
+        val selectionActions = remember(viewModel) {
+            SongSelectionActions(
+                onToggleSong = viewModel::toggleSongSelected,
+                onClear = viewModel::clearSongSelection,
+                onChooseTarget = viewModel::chooseSelectionTargetPlaylist,
+                onCreateTarget = viewModel::createSelectionTargetPlaylist,
+                onAddToPlaylist = viewModel::addSelectedSongsToPlaylist,
+            )
+        }
+
+        TabListDetail(tabPane) { openTab ->
+            PlaylistScreen(
+                state = state,
+                actions = actions,
+                sharingActions = sharingActions,
+                selectionActions = selectionActions,
+                onNavigateToAccount = onNavigateToAccount,
+                onNavigateToPlaylistEntry = { id -> openTab(TabTarget.PlaylistEntry(id, TabSource.PLAYLIST)) { onNavigateToTabByPlaylistEntryId(id) } },
+                onNavigateBack = onNavigateBack
+            )
+        }
+    }
+}
+
+/** Edits to a playlist and its songs */
+class PlaylistActions(
+    /** Saves the playlist's new title */
+    val onTitleChange: (newTitle: String) -> Unit = {},
+    /** Saves the playlist's new description */
+    val onDescriptionChange: (newDescription: String) -> Unit = {},
+    /** Move the song in an entry to just after (if `after`) or before the one in `targetEntryId` */
+    val onMoveEntry: (entryId: Int, targetEntryId: Int, after: Boolean) -> Unit = { _, _, _ -> },
+    /** Removes a song from the playlist */
+    val onRemoveEntry: (entry: PlaylistEntry) -> Unit = {},
+    /** Deletes the playlist and its entries */
+    val onDeletePlaylist: () -> Unit = {},
+    /** The snackbar finished showing [PlaylistUiState.userMessage] */
+    val onUserMessageShown: () -> Unit = {},
+    /** Sends feedback from the feedback form; the email is null if the user left it out */
+    val onSendFeedback: (message: String, email: String?, screenshot: Screenshot?) -> Unit = { _, _, _ -> },
+)
+
+/** Sharing a playlist, with a link or with people */
+class PlaylistSharingActions(
+    /** Shares the playlist with a link (or gets the link it already has), to send */
+    val onShareWithLink: () -> Unit = {},
+    /** Stops sharing the playlist, so its link stops working */
+    val onStopSharing: () -> Unit = {},
+    /** Makes a new invite link to the playlist (Pro), to send */
+    val onInvite: () -> Unit = {},
+    /** Read who the playlist is shared with, for the share dialog */
+    val onLoadPeople: () -> Unit = {},
+    /** Asks before removing someone ([PlaylistUiState.confirmingRemoval]) */
+    val onRemoveMember: (uid: String) -> Unit = {},
+    /** Removes the person [onRemoveMember] asked about, doing what the user chose with the invite links that still work */
+    val onConfirmRemoveMember: (links: InviteLinksChoice) -> Unit = {},
+    /** Doesn't remove the person [onRemoveMember] asked about */
+    val onDismissRemoveMember: () -> Unit = {},
+    /** The user closed the sharing error */
+    val onDismissError: () -> Unit = {},
+)
+
+/** One of the user's playlists: its editable title and description, its songs, and sharing */
+@Composable
+fun PlaylistScreen(
+    state: PlaylistUiState,
+    actions: PlaylistActions,
+    sharingActions: PlaylistSharingActions,
+    selectionActions: SongSelectionActions,
+    onNavigateToAccount: () -> Unit,
+    onNavigateToPlaylistEntry: (entryId: Int) -> Unit,
+    onNavigateBack: () -> Unit
+) {
+    var showDeleteConfirmation by rememberSaveable { mutableStateOf(false) }
+    // saved like the confirmation of removing someone, which is in the ViewModel and shows over it
+    var showShareDialog by rememberSaveable { mutableStateOf(false) }
+    var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
+    var showAddSongsDialog by rememberSaveable { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
+    val shareError = state.shareError
+
+    Column {
+        Box {
+            PlaylistHeader(
+                title = state.title,
+                description = state.description,
+                onTitleChange = actions.onTitleChange,
+                onDescriptionChange = actions.onDescriptionChange,
+                onNavigateBack = onNavigateBack,
+                onDeletePlaylist = { showDeleteConfirmation = true },
+                onSendFeedback = {
+                    focusManager.clearFocus()  // saves an edited title or description first
+                    if (state.sendsFeedbackByEmail) {
+                        uriHandler.tryOpenUri(supportEmailUri(context, subject = "Tabs Lite feedback"))
+                    } else {
+                        showFeedbackSheet = true
+                    }
+                },
+                // playlists can't be shared without accounts
+                onSharePlaylist = if (state.canShare) {
+                    {
+                        focusManager.clearFocus()  // saves an edited title or description first
+                        // without Pro, the owner can still see and remove the people it's shared with
+                        if (!state.isPlus && state.shareLink == null && state.memberCount == 0) onNavigateToAccount() else showShareDialog = true
+                    }
+                } else null,
+                isShared = state.shareLink != null,
+                isSharedWithPeople = state.memberCount > 0,
+            )
+
+            if (state.selection.isSelecting) {
+                SongSelectionTopBar(selection = state.selection, actions = selectionActions, onAddToPlaylistClick = { showAddSongsDialog = true })
+            }
+        }
+
+        if (state.isUpdatingShare) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+
+        PlaylistSongList(
+            songs = state.songs,
+            isLoading = state.isLoading,
+            onNavigateToPlaylistEntry = { entryId ->
+                focusManager.clearFocus()  // saves an edited title or description first
+                onNavigateToPlaylistEntry(entryId)
+            },
+            onReorder = actions.onMoveEntry,
+            onRemove = { actions.onRemoveEntry(it.entry) },
+            selectedEntryIds = state.selection.selectedEntryIds,
+            onToggleSelected = selectionActions.onToggleSong,
+        )
+    }
+
+    if (showAddSongsDialog) {
+        SongSelectionAddDialog(state.selection, selectionActions, onDismiss = { showAddSongsDialog = false })
+    }
+
+    if (showDeleteConfirmation) {
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.playlist_delete_confirm_title),
+            text = stringResource(R.string.playlist_delete_confirm_message),
+            onConfirm = {
+                showDeleteConfirmation = false
+                actions.onDeletePlaylist()
+                onNavigateBack()
+            },
+            onDismiss = { showDeleteConfirmation = false }
+        )
+    }
+
+    if (showShareDialog) {
+        LaunchedEffect(state.memberCount) {
+            if (state.memberCount > 0) sharingActions.onLoadPeople()
+        }
+        SharePlaylistDialog(
+            state = state,
+            onShareWithLink = sharingActions.onShareWithLink,
+            onSendLink = { link -> sendLink(context, link, state.title) },
+            onStopSharing = sharingActions.onStopSharing,
+            onCreateInvite = sharingActions.onInvite,
+            onRemoveMember = sharingActions.onRemoveMember,
+            onRetryPeople = sharingActions.onLoadPeople,
+            onGetPro = { showShareDialog = false; sharingActions.onDismissRemoveMember(); onNavigateToAccount() },
+            // a removal it was asking about goes with it, rather than showing when it's opened again
+            onDismiss = {
+                showShareDialog = false
+                sharingActions.onDismissRemoveMember()
+                actions.onUserMessageShown()  // the dialog showed it
+            },
+        )
+        state.confirmingRemoval?.let { asking ->
+            RemovePersonDialog(
+                state = asking,
+                isTab = false,
+                onConfirm = sharingActions.onConfirmRemoveMember,
+                onDismiss = sharingActions.onDismissRemoveMember,
+            )
+        }
+    }
+
+    if (showFeedbackSheet) {
+        FeedbackSheet(
+            title = stringResource(R.string.feedback_title),
+            defaultEmail = state.accountEmail,
+            isPro = state.isPlus,
+            onSend = { message, email, screenshot ->
+                showFeedbackSheet = false
+                actions.onSendFeedback(message, email, screenshot)
+            },
+            onDismiss = { showFeedbackSheet = false }
+        )
+    }
+
+    if (shareError != null) {
+        AlertDialog(
+            onDismissRequest = sharingActions.onDismissError,
+            title = { Text(stringResource(R.string.error)) },
+            text = { Text(stringResource(shareError.stringRes())) },
+            confirmButton = { TextButton(onClick = sharingActions.onDismissError) { Text(stringResource(R.string.generic_action_close)) } },
+        )
+    }
+
+    UserMessageSnackbarHost(
+        // the share dialog shows it while it's open, as it covers the snackbar
+        message = state.userMessage.takeUnless { showShareDialog },
+        onMessageShown = actions.onUserMessageShown,
+    )
+
+    // while songs are picked, back stops picking them (handled by the selection bar)
+    BackHandler(enabled = !state.selection.isSelecting) {
+        onNavigateBack()
+    }
+}
+
+/** Preview of [PlaylistScreen] for a playlist shared with a link */
+@Composable @PhoneAndTabletPreviews
+private fun PlaylistScreenPreview() {
+    AppTheme {
+        PlaylistScreen(
+            state = PlaylistUiState(
+                title = "Playlist title",
+                description = "Playlist description",
+                songs = playlistSongsForPreview(4),
+                isPlus = true,
+                shareLink = "https://tabslite.com/playlist/abc123",
+            ),
+            actions = PlaylistActions(),
+            sharingActions = PlaylistSharingActions(),
+            selectionActions = SongSelectionActions(),
+            onNavigateToAccount = {},
+            onNavigateToPlaylistEntry = {},
+            onNavigateBack = {},
+        )
+    }
+}

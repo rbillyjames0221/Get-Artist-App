@@ -1,0 +1,138 @@
+# Porting the Android screens to SwiftUI
+
+The iOS app is a native SwiftUI screen layer over the shared Kotlin code (the `:shared` KMP module). Each
+Android screen has a SwiftUI counterpart that shows the same UI state and sends the same events, through a
+Swift protocol named after its Kotlin ViewModel (`ios/SharedStubs/ViewModels.swift`). The app implements the
+protocols with adapters over the Kotlin ViewModels; previews, UI tests and most screenshots use fakes over
+sample data (`ios/SharedStubs/Fakes`). `INTEGRATION.md` describes the binding.
+
+It's the same app with the same features, laid out the iOS way rather than copying the Material layout:
+
+| Android | iOS |
+| --- | --- |
+| Home screen pager (Favorites, Popular, Playlists) and its menu (`AboutDialog`) | A tab bar: Favorites, Popular, Playlists, Tuner, Search; the menu is the settings, in a sheet from the gear on each |
+| `TabsSearchBar` at the top of several screens | `.searchable` with `.searchSuggestions` on the Search tab, search results and song versions |
+| Long press to pick songs, then a top bar to add them to a playlist | Edit mode with multiple selection, and a bottom toolbar |
+| Swipe to dismiss and drag handles in playlists | `onDelete` swipe actions and `EditButton` drag to reorder |
+| Dialogs and bottom sheets | Sheets with detents, confirmation dialogs, alerts |
+| Snackbar (`UserMessageSnackbarHost`) | A banner at the bottom (`.userMessage`), also announced to VoiceOver |
+| Navigation lambdas wired in `RootNavHost.kt` | `Router` with a typed `Route` per Kotlin route, one `NavigationStack` per tab, wired in `RootView.swift` |
+
+## Screens
+
+Routes are in `ios/TabsLite/App/Router.swift`; each `Route` case names its Kotlin route. `RouteDestination`
+(in `RootView.swift`) is the only place screens are built, as `RootNavHost.kt` is on Android, and screens
+navigate only through `Router`.
+
+| Android screen (route) | SwiftUI view | UI state fields used | Events | Status |
+| --- | --- | --- | --- | --- |
+| `HomeScreen` Favorites and Popular pages (`HomeRoute`) | `SongListScreen` (`Home/HomeScreens.swift`) | `HomeUiState.favorites` / `.popular` (`SongListUiState.songs`, `.sortBy`), `selection` (`SongSelectionUiState.selectedEntryIds`, `playlists`, `targetPlaylist`, `isSelecting`), `importProgress`, `storageFull`, `userMessage` | `sortFavorites`, `sortPopular`, `toggleSongSelected`, `clearSongSelection`, `chooseSelectionTargetPlaylist`, `createSelectionTargetPlaylist`, `addSelectedSongsToPlaylist`, `removeFavorite` (swipe), `refreshPopular` (pull down), `onStorageFullTryAgain`, `onUserMessageShown` | Done |
+| `HomeScreen` Playlists page (`PlaylistListView`) | `PlaylistsScreen` | `playlists`, `playlistsSortBy`, `sharedPlaylistSyncIds` | `sortPlaylists`, `createPlaylist`, `deletePlaylist` (swipe) | Done |
+| `AboutDialog` (home menu) | `SettingsScreen` (a sheet, `Router.showingSettings`) | `fontStyle`, `isPlus`, `importProgress` | `setTextStyle`, `exportPlaylists`, `importPlaylists`, `sendFeedback` | Done. Leave a review and donate aren't included yet. |
+| `FeedbackSheet` | `FeedbackSheet` | – | `sendFeedback(message, email)` | Done, without the screenshot Android attaches |
+| `TabsSearchBar` (`TabSearchBarViewModel`) | `.tabSearch` modifier (`Common/TabSearch.swift`) | `query`, `SearchSuggestionsUiState.tabs`, `.searches` | `onQueryChange` | Done. |
+| `SearchScreen` (`SearchRoute`) | `SearchResultsScreen(purpose: .search)` | `SearchUiState.query`, `results` (`SongSearchResult.song`, `typeCounts`, `firstType`), `selectedTypes`, `loadingState`, `allResultsLoaded`, `createTabOnWebUrl` | `onMoreSearchResultsNeeded`, `onRetry` (Try again after an error), `onTypeToggled`; Write a tab for the query opens `Route.createTab(songQuery:)` | Done |
+| `SearchScreen` (`ArtistSongsRoute`) | `SearchResultsScreen(purpose: .artist)` | as above | as above | Done |
+
+| `SongVersionScreen` (`SongVersionRoute`) | `SongVersionScreen` | `SongVersionUiState.songName`, `typeCounts`, `selectedType`, `versions`, `loadingState` | `onTypeSelected`, `onRetry` | Done |
+| `TabScreen` (`TabRoute`, `PlaylistEntryRoute`) | `TabScreen` (`Tab/TabScreen.swift`), shared by `Route.tab` and `Route.playlistEntry` | `TabUiState.loadingState`, `tab`, `content`, `hasChords`, `transpose`, `isFavorite`, `songVersions`, `playlist` (`TabPlaylistUiState`), `myRating`, `canRate`, `myNote`, `canEditNote`, `fontSizeSp`, `fontStyle`, `pageTurnerMode`, `autoscroll` (`AutoscrollUiState.paused`, `sliderPosition`, `mode`, `followStatus`, `buttonOpacity`, `hideSystemBars`, `systemBarsHidden`, `delayMs`), `chords` (`TabChordsUiState`), `chordDetails`, `addToPlaylist`, `chordSequence`, `userMessage`, `wantsMicrophone` | every `TabViewModel` event: transpose up/down/reset, `onReload`, `onChordClick`, `onChordDetailsDismiss`, autoscroll slider/button/mode, `onScreenHidden`, `onMicrophonePermissionResult`, `onFavoriteButtonClick`, `onRate`, `onSaveNote`, add to playlist, `onZoom`/`onZoomFinished`, instrument/tuning/flats/notation/pin, simplify level and customization, `onExport`, `sendFeedback` | Done. Chord following moves the line of the chord being played to the reading line (`Tab/FollowChordsScroll.swift`); plain text outside `[tab]` moves a block at a time, since it wraps as one `Text`. |
+| `CastBar` (`RootNavHost.kt`) | `CastBar` (`App/CastBar.swift`), the tab bar's accessory (under each tab's stack before iOS 26.1) | `CastBarUiState` | none |
+| `CastPickerButton`, `CastPickerDialog` | `CastButton`, `CastPickerSheet` (`Cast/CastPicker.swift`), shown by `RootView` | `CastPickerUiState`, with `cast` as `session` | `opened`, `closed`, `onCodeChanged`, `connectWithCode`, `connect`, `stop` | Done, but not yet tried with a TV. Lists Google Cast TVs only (no Fire TV or Roku). Full edition only. |
+| `TabRemote` (`TabScreen` while connected to a TV) | `TabRemoteView` (`Tab/TabRemoteView.swift`), with the Cast button (`CastButton`) in the tab's toolbar | `TabUiState.cast` as `castAvailable` and `castRemote` (`TabRemoteUiState`, with the TV's state flattened into it), `playlist`, `chords` | `onScreenShown`, `onCastStop`, `onCastRetry`, `onCastAutoscroll`, `onCastAutoscrollSpeed`, `onCastScrollPage`, `onCastSeek`, `onCastTranspose`, `onCastSimplify`, `onCastZoom`, `onUseFlatsToggled`, `onChordsPinnedToggled` | Done, but not yet tried with a TV. Full edition only. |
+| `ChordModalBottomSheet`, `ChordPager`, `ChordDiagram`, `PianoKeyboard` | `ChordSheet`, `ChordDiagramView` (SwiftUI `Canvas`), `PianoKeyboardView` (`Tab/ChordViews.swift`) | `ChordDetailsUiState.chord`, `simplerChord`, `missingReported`, `variations` (`ChordVariation` with `ChordMarker.Note/Open/Muted/Bar`), `pianoVoicings`, `loadingState`; `TabChordsUiState.instrument`, `tuning`, `chordNotation` | `onInstrumentSelected`, `onTuningSelected`, `onUseFlatsToggled(from: .chordSheet)` | Done |
+| `PinnedChords`, and `ChordRail` in landscape | `PinnedChordsStrip`, `ChordRail` (`Tab/ChordViews.swift`) | `TabChordsUiState.pinned`, `pinnedColumns`, `pinnedVariations`, `pinnedPianoChords` | `onChordClick`, `onPinnedChordColumnsChange` | Done |
+| `SimplifyChordsSheet` | `SimplifyChordsSheet` (`Tab/TabSheets.swift`) | `SimplifyChordsUiState.level`, `customize`, `customization`, `isPlus`, `active` | `onSimplifyLevelChange`, `onSimplifyCustomizeToggled`, `onSimplifyQualityToggled`, `onSimplifyKeepBassToggled`, `onSimplifyKeepRepeatsToggled` | Done |
+| `ChordSettingsMenu`, `InstrumentSelector` | `ChordSettingsMenu` | `TabChordsUiState` | as above, plus `onChordNotationChange`, `onChordsPinnedToggled` | Done |
+| `TabSummary`, `TabDescription`, `TabRating`, `TabNote` | `TabHeader` | `tab`, `songVersions`, `myRating`, `canRate`, `myNote`, `canEditNote` | `onRate`, `onSaveNote` | Done |
+| `TabTransposeSection` | `TransposeBar` | `transpose`, `chords.simplify.active` | transpose events | Done |
+| `AutoscrollFloatingActionButton` | `AutoscrollControls`, `AutoscrollDriver` (`Tab/Autoscroll.swift`) | `AutoscrollUiState` | autoscroll events | Done |
+| `TabPlaylistNavigation` | `PlaylistNavigationBar` | `TabPlaylistUiState.title`, `nextEntryId`, `previousEntryId` | navigates to `Route.playlistEntry` | Done |
+| `TabImportExportDialog`, `TabPdf` | Export menu with `fileExporter`; `UIKitTabPdfRenderer` | – | `onExport(format, exportFile)` | Export done. Importing a file into an existing tab isn't included (importing from Settings and the + menu is). |
+| `EditTabChoiceDialog` | Edit tab submenu | – | navigates to `Route.createTabContent` | Done |
+| `PageTurnerKeys`, `HardwareKeyEvents` | `.onKeyPress` on the tab screen | `pageTurnerMode` | `onAutoscrollButtonClick`, scrolling | Done (arrow, space and page keys, which Bluetooth page turners send) |
+| `PlaylistScreen` (`PlaylistRoute`) | `PlaylistScreen` (`Playlist/PlaylistScreens.swift`) | `PlaylistUiState.title`, `description`, `songs`, `isPlus`, `shareLink`, `isUpdatingShare`, `shareError`, `selection`, `userMessage` | `titleChanged`, `descriptionChanged`, `moveEntry`, `entryRemoved`, `playlistDeleted`, `share`, `stopSharing`, `dismissShareError`, selection events, `onUserMessageShown` | Done |
+| `SharePlaylistDialog` | `SharePlaylistSheet` | as above | `share`, `stopSharing` | Done |
+| `SharedPlaylistScreen` (`SharedPlaylistRoute`, link `https://tabslite.com/playlist/{shareId}`) | `SharedPlaylistScreen` | `SharedPlaylistUiState.status` (`loading`, `notFound`, `error`, `loaded(SharedPlaylist.Snapshot)`), `isSaving` | `retry`, `saveCopy` | Done |
+| `SongPickerSheet` | `SongPickerSheet` (`Create/CreateScreens.swift`) | `CreateTabUiState.songPicker` (`SongPickerState.query`, `results`, `searchState`, `newSongName`, `newSongArtist`, `newSongGenre`, `artistMatch`, `revision`, `canPickNewSong`), `songName`, `artistName`, `songIsNew` | `songQueryUpdated`, `songPicked`, `newSongUpdated`, `newSongPicked` | Done. A new tab (`Route.createTab`, with an optional `songQuery`) opens the editor at once; the song row in its details opens the picker. |
+| `CreateTabContentScreen` (`CreateTabContentRoute`), `CreateTabDetails`, `CreateTabReviewSheet`, `ChordPickerDialog`, `SignInToSubmitCard`, `MarkupEditor` | `CreateTabContentScreen`, `ReviewSheet`, `ChordPickerSheet`, `TuningChoiceSheet`, `SignInToSubmitCard`, `MarkupTextView` (`Create/CreateScreens.swift`) | `CreateTabUiState.mode`, `songName`, `artistName`, `songIsNew`, `canChangeSong`, `difficulty`, `tuning`, `capo`, `askForTuning`, `editorMode`, `preview`, `fontStyle`, `submissionStatus`, `createdTabId`, `problems`, `canSubmit`, `isSignedIn`, `hasPendingFix`, `hasUnsavedChanges`, `content`, `selectionStart`, `selectionEnd`, `versionDescription`, `summary` | `difficultyUpdated`, `capoUpdated`, `contentUpdated`, `versionDescriptionUpdated`, `summaryUpdated`, `tuningUpdated`, `tuningSheetClosed`, `insertChord`, `editorModeUpdated`, `submitTab` | Done. A segmented control picks the visual editor, the markup editor or the preview (Android's Markup chip and preview button). |
+| `DocumentEditor` (`ChordTextField`, `StaffField`, `ChordMenuButton`, `EditorChordBar`), `FretPad` (`TabStaffGrid`, `FretPad`) | `DocumentEditorView`, `ChordTextEditor` (a TextKit 1 `UITextView` that lays the chord buttons out above the glyphs), `StaffTextEditor`, `TabStaffGrid`, `FretPadView`, `EditorChordBar` (`Create/DocumentEditor.swift`) | `CreateTabUiState.editor: DocumentEditorState` (`content`, `selection`, `composition`, `focusRequest`, `fretPadOpen`, `staffAsText`, `revision`) | `IDocumentEditorActions` as `DocumentEditorActions`: `sectionTextChanged(sectionIndex, text, selection, composition)`, `addChord`, `addChordAtCursor`, `renameChord`, `moveChord`, `removeChord`, `insertSectionHeader`, `insertTablature`, `staffCellTapped`, `fretPadKey`, `closeFretPad`, `editStaffAsText`, `deleteStaff` | Done. Tapping above a letter adds a chord there; a chord's menu changes, nudges (the menu stays open, as on Android) or deletes it; headings are bold; staves are grids for the fret pad, which replaces the keyboard, or text via Edit as text. The composition is the text view's marked text; the view never overwrites its text while the keyboard is composing, and compares text rather than reading `revision`. |
+| `TunerScreen` (`TunerRoute`), `NoteBubble`, `PitchTrail`, `StringChips`, `TunerSettingsSheet` | `TunerScreen` (Tuner tab, `Tuner/TunerScreens.swift`) | `TunerUiState.reading` (`TunerReading.hz`, `targetMidi`, `cents`, `stringIndex`, `inTune`), `trail`, `tuning`, `mode`, `selectedString`, `tunedStrings`, `a4Hz`, `hapticsEnabled`, `useFlats`, `notation`, `microphoneError` | `startListening`, `stopListening`, `setMode`, `selectString`, `playReferenceTone`, `setA4`, `setHapticsEnabled`, `onPermissionResult` | Done (haptics with `sensoryFeedback`) |
+| `TuningPickerScreen` (`TuningPickerRoute`), `CustomTuningEditor` | `TuningPickerScreen`, `CustomTuningEditor` | `TuningPickerUiState.selected`, `customTunings`, `instrument`, `useFlats`, `isPlus` | `showInstrument`, `selectTuning`, `saveCustomTuning`, `deleteCustomTuning` (`showInstrumentList` isn't needed: the instrument is a menu) | Done |
+| `AdvancedSettingsScreen` (`AdvancedSettingsRoute`) | `AdvancedSettingsScreen` (`Settings/AccountAndSettingsScreens.swift`) | `AdvancedSettingsUiState.appTheme`, `autoscrollMode`, `autoscrollButtonOpacity`, `autoscrollHideSystemBars`, `pageTurnerMode`, `isPlus`, `chordNotation` | `setAppTheme`, `setAutoscrollMode`, `setAutoscrollButtonOpacity`, `setAutoscrollHideSystemBars`, `setPageTurnerMode`, `setChordNotation` | Done |
+| `AccountScreen` (`AccountRoute`) | `AccountScreen` | `AccountUiState.signedInEmail`, `isSignedIn`, `isPlus`, `plusExpiresAt`, `plusHasNoEndDate`, `hasStoreSubscription` (Android `hasPlaySubscription`), `plusPrice`, `purchaseFailed`, `nothingToRestore`, `linkState`, `emailLinkSentTo`, `needsEmailToFinishSignIn`, `isBusy`, `errorMessage` | `subscribe`, `restorePurchases` (new), `signInWithApple` (new), `signInWithGoogle`, `sendEmailLink`, `finishEmailSignIn`, `retryLink`, `signOut`, `deleteAccount`, `dismissError` | Done. Sign in with Apple is added, as App Store rules require alongside Google sign-in. |
+| `ui/common`: `SongListItem`, `TabTypeLabel`, `RatingIcon`/`ProportionallyFilledStar`, `RatingPicker`, `ProBadge`, `SortByDropdown`, `AddToPlaylistDialog`, `CreatePlaylistDialog`, `PlaylistDropdown`, `UserMessageSnackbarHost`, `ErrorCard`, `InfoCard` | `SongRow`, `TabTypeLabel`, `RatingStars`, `RatingPicker`, `ProBadge`, `SortMenu`, `AddToPlaylistSheet`, `CreatePlaylistSheet`, `.userMessage`, `ContentUnavailableView` (`Common/Components.swift`) | – | – | Done |
+| `RemovePlaylistEntryConfirmationDialog`, `DeletePlaylistConfirmationDialog` | Swipe to delete (undo isn't needed on iOS lists), confirmation dialog for deleting a playlist | – | – | Done |
+| `StorageFullBanner` | `StorageFullBanner` | `storageFull` | `onStorageFullTryAgain` | Done |
+
+### Android only
+
+- **Hiding the system bars** maps to hiding the navigation bar and status bar; there's no system navigation bar on
+  iOS. A tap on the tab shows them, and the faded autoscroll button, for a moment.
+- **Feedback screenshots**: Android attaches a screenshot of the screen to feedback. That isn't done on iOS.
+- **Storage full**: iOS doesn't watch for full storage (`IosViewModels.home()` passes
+  `StorageStatus.Available`), so `StorageFullBanner` only shows on the fakes.
+
+## Tabs Lite Pro
+
+iOS gates the same features as Android, the same way, and nothing else. Every gated screen reads `isPlus` from its
+UI state, and the fakes give each Pro setting its free value and ignore its changes without Pro, as the Kotlin
+ViewModels do (`FakeStore.isPlus`, off by default; the `-pro` launch argument turns it on). `ProBadge` is
+Android's: "Pro" with a star when the account has Pro, or a lock when it doesn't. Pro is **$8.99 a year**:
+the account screen shows `plus_action_subscribe` ("Subscribe for %1$@ / year") with StoreKit's price, as
+Android does with Play's, and `FakeStoreBilling` returns $8.99.
+
+| Pro feature | Where | Without Pro (Android and iOS) |
+| --- | --- | --- |
+| Playlist sync between devices | `PlaylistSyncer` (data layer) | Playlists stay on the device; no UI gate |
+| Sharing playlists with a link | Playlist screen, Share | Share opens the Pro screen; sharing (and the link, Stop sharing) needs Pro |
+| Page turner / foot pedal | Advanced settings, tab screen | Picker shows Off, disabled, with a Pro badge and Get Pro; the tab screen ignores the pedal |
+| Tuner reference pitch (A4) | Tuner settings | Locked at 440 Hz: lock icon, disabled, Get Pro instead of Reset |
+| Pro tuner tunings and instruments (7-string, mandolin, violin, viola, cello, alternate tunings), custom tunings | Tuning picker | Lock icon; picking one or creating a custom tuning opens the Pro screen; Get Pro button; a saved one falls back to a free tuning |
+| Chord diagrams for 7-string guitar and tenor banjo, and in alternate tunings | Chord settings menu (tab menu, chord sheet) | Marked Pro (star or lock); picking one opens the Pro screen; a saved one falls back to guitar / standard |
+| Customizing what simplified chords keep | Simplify sheet | The switch works, the options are disabled and show the slider level's choices, with Get Pro |
+| Priority support | Account screen | Contact support shows for Pro accounts only |
+
+## Deep links
+
+`Router.route(for:)` handles the links Android registers: `https://tabslite.com/tab/{tabId}` (bare numeric
+IDs get the `7567-` prefix, as `TabLink.normalizeTabId` does) and `https://tabslite.com/playlist/{shareId}`,
+through `onOpenURL` and `NSUserActivityTypeBrowsingWeb`. Universal Links need the Associated Domains
+entitlement (`applinks:tabslite.com`, set in `project.yml`) and an `apple-app-site-association` file on the
+website; see `INTEGRATION.md`. A `tabslite://` scheme opens any screen, which CI uses for screenshots.
+
+Android also navigates to the account screen when a sign-in email link is opened
+(`AccountRepository.emailLinkNeedsAccountScreen`, then `accountScreenOpenedForEmailLink()` so it opens once per
+link). On iOS the email link is a Universal Link to the Firebase auth domain; `SignInLinks` finishes the
+sign-in and opens the account screen (`Router.openAccount`).
+
+## Strings and translations
+
+`ios/TabsLite/Resources/Localizable.xcstrings` is a String Catalog generated from the Android strings by
+`node ios/scripts/generate-strings.mjs`. Its keys are the Android string names, so a string means the same on
+both platforms and has one translation. The script converts format specifiers (`%1$s` to `%1$@`, `%d` to
+`%lld`), unescapes Android quoting, drops `<annotation>` tags, keeps each string's `translation_description`
+as the catalog comment, and copies in every `values-xx/strings.xml` translation (Italian so far). Strings only
+iOS needs are in `ios/scripts/ios-strings.json`, with keys starting `ios_`. CI fails if the catalog is out of
+date with `strings.xml`.
+
+Swift code reads strings with `L.s("key")` / `L.s("key", args...)` (`App/Strings.swift`), not `Text("literal")`,
+so Xcode doesn't extract English text as keys.
+
+**Crowdin.** Crowdin keeps syncing `app/src/main/res/values/strings.xml` and the `values-xx` folders as today;
+re-running the script after a Crowdin pull brings the translations into the catalog, so nothing changes in
+`crowdin.yml` for the shared strings. For the `ios_` strings, either add `ios/scripts/ios-strings.json` to
+`crowdin.yml` as a JSON source (`/ios/scripts/ios-strings.json` → `/ios/scripts/ios-strings.%two_letters_code%.json`,
+which the script would then read), or move them into `strings.xml` under their `ios_` names, which is simpler and
+the Android app would ignore. Crowdin can also sync `.xcstrings` files directly, but then the same strings
+would be translated twice, so it shouldn't.
+
+## Accessibility and appearance
+
+Text uses Dynamic Type (`UIFontMetrics` scales the tab's own font size), the app follows the system light or
+dark mode unless the theme setting forces one (`ThemeSelection.colorScheme`), the accent colour is the Android
+theme's primary colour in light and dark variants, chords and links in tabs are VoiceOver links, chord diagrams
+and the tuner describe themselves to VoiceOver, and transient messages are announced.
+
+The app icon is the Android launcher icon (the guitar from `ic_launcher_foreground.xml` on
+`@color/ic_launcher_background`), rendered at 1024 px by `ios/scripts/render-app-icon.ps1` with dark and tinted
+variants for the iOS 18 home screen. Run the script again if the Android icon changes.

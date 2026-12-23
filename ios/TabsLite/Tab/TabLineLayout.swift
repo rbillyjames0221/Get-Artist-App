@@ -1,0 +1,162 @@
+import Foundation
+import SharedStubs
+
+/// A chord drawn above a character of a line, by the character's column
+struct ChordPlacement: Hashable {
+    var column: Int
+    var name: String
+}
+
+/// A link in a line, by character columns (end exclusive)
+struct LinkPlacement: Hashable {
+    var start: Int
+    var end: Int
+    var url: String
+}
+
+/// One line of a `[tab]` block, with its chords and links placed by character column
+struct TabLine: Hashable {
+    var text = ""
+    var chords: [ChordPlacement] = []
+    var links: [LinkPlacement] = []
+}
+
+/// A chord in a `LyricWord`, by its character offset from the word's start
+struct WordChord: Hashable {
+    var offset: Int
+    var name: String
+}
+
+/// A word of a lyric line, or a run of spaces, with the chords drawn above it. A word with chords is drawn as
+/// one piece at least as wide as its chords, so the room for chords goes between words and never splits one.
+struct LyricWord: Hashable {
+    var text: String
+    var chords: [WordChord] = []
+}
+
+/// Lays out tab content blocks for drawing: turns UTF-16 span offsets into lines and columns, keeps chord names
+/// from overlapping, and splits lyric lines into words that can wrap without separating chords from them
+enum TabLineLayout {
+    /// Split a block into lines, placing each span at a character column of its line
+    static func lines(_ block: TabContentBlock) -> [TabLine] {
+        var lines: [TabLine] = []
+        var current = TabLine()
+        var column = 0
+        var offset = 0
+        // the line and column of the character starting at each UTF-16 offset
+        var positions: [Int: (line: Int, column: Int)] = [:]
+        for character in block.text {
+            positions[offset] = (lines.count, column)
+            if character.isNewline {
+                lines.append(current)
+                current = TabLine()
+                column = 0
+            } else {
+                current.text.append(character)
+                column += 1
+            }
+            offset += character.utf16.count
+        }
+        positions[offset] = (lines.count, column)
+        lines.append(current)
+
+        for span in block.spans {
+            guard let start = positions[span.start] else { continue }
+            switch span.kind {
+            case .chord(let name, _):
+                lines[start.line].chords.append(ChordPlacement(column: start.column, name: name))
+            case .link(let url):
+                guard let end = positions[span.end], end.line == start.line else { continue }
+                lines[start.line].links.append(LinkPlacement(start: start.column, end: end.column, url: url))
+            }
+        }
+        for i in lines.indices { lines[i].chords.sort { $0.column < $1.column } }
+        return lines
+    }
+
+    /// The line of `text` (as `lines` splits it) holding the character at a UTF-16 offset
+    static func lineIndex(ofOffset target: Int, in text: String) -> Int {
+        var line = 0
+        var offset = 0
+        for character in text {
+            if offset >= target { break }
+            if character.isNewline { line += 1 }
+            offset += character.utf16.count
+        }
+        return line
+    }
+
+    /// Move chords right where they'd run into the chord before them, keeping at least one space between names
+    static func chordRow(_ chords: [ChordPlacement], display: (String) -> String = { $0 }) -> [ChordPlacement] {
+        var placed: [ChordPlacement] = []
+        var nextFree = 0
+        for chord in chords.sorted(by: { $0.column < $1.column }) {
+            let column = max(chord.column, nextFree)
+            placed.append(ChordPlacement(column: column, name: chord.name))
+            nextFree = column + display(chord.name).count + 1
+        }
+        return placed
+    }
+
+    /// The chord row as text: each chord's displayed name at its column
+    static func chordRowText(_ chords: [ChordPlacement], display: (String) -> String = { $0 }) -> String {
+        var text = ""
+        for chord in chordRow(chords, display: display) {
+            text += String(repeating: " ", count: max(chord.column - text.count, 0))
+            text += display(chord.name)
+        }
+        return text
+    }
+
+    /// Split a lyric line into words and runs of spaces, with each chord in the word of the character it's on, so
+    /// the line can wrap between words. A run of spaces is also split where a chord sits on it, so chords over
+    /// spaces (as on a line of only chords) each get their own room.
+    static func words(_ line: TabLine) -> [LyricWord] {
+        let characters = Array(line.text)
+        let chords = line.chords.sorted { $0.column < $1.column }
+        let chordColumns = Set(chords.map(\.column))
+        func isSpace(_ i: Int) -> Bool { characters[i] == " " }
+
+        var starts = [0]
+        for i in characters.indices where i > 0 {
+            if isSpace(i) != isSpace(i - 1) || (isSpace(i) && chordColumns.contains(i)) { starts.append(i) }
+        }
+
+        var words: [LyricWord] = []
+        var next = 0 // index of the next chord to place
+        for (n, start) in starts.enumerated() {
+            // the last word also takes any chord past the end of the text
+            let end = n + 1 < starts.count ? starts[n + 1] : Int.max
+            let text = start < characters.count ? String(characters[start..<min(end, characters.count)]) : ""
+            var wordChords: [WordChord] = []
+            while next < chords.count && chords[next].column < end {
+                wordChords.append(WordChord(offset: min(chords[next].column, characters.count) - start, name: chords[next].name))
+                next += 1
+            }
+            if text.isEmpty && wordChords.isEmpty { continue }
+            words.append(LyricWord(text: text, chords: wordChords))
+        }
+        return words
+    }
+
+    /// Whether a line is a section header such as `[Chorus]`
+    static func isSectionHeader(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        return trimmed.count > 2 && trimmed.hasPrefix("[") && trimmed.hasSuffix("]") && !trimmed.dropFirst().dropLast().contains("[")
+    }
+
+    /// The link a chord name is drawn with, so tapping it opens the chord sheet through `openURL`
+    static func chordURL(_ name: String) -> URL {
+        var components = URLComponents()
+        components.scheme = "tabslite-chord"
+        components.host = "chord"
+        components.queryItems = [URLQueryItem(name: "name", value: name)]
+        return components.url!
+    }
+
+    /// The chord name in a link made by `chordURL`, or nil for other links
+    static func chordName(in url: URL) -> String? {
+        guard url.scheme == "tabslite-chord" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value
+    }
+}

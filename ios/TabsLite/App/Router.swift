@@ -1,0 +1,270 @@
+import SharedStubs
+import SwiftUI
+
+/// The app's destinations, one per Kotlin `@Serializable` route (`RootNavHost.kt`). The home screen's three
+/// pages, the tuner and search are tabs (`AppTab`) instead, and the settings menu is a sheet (`showingSettings`).
+enum Route: Hashable {
+    /// `TabRoute(tabId, invite)`, also opened by `https://tabslite.com/tab/{tabId}`; `invite` is the secret of an
+    /// invite to a private tab, from its invite link (`?invite={secret}`)
+    case tab(tabId: String, invite: String? = nil)
+    /// `PlaylistEntryRoute(entryId)`
+    case playlistEntry(entryId: Int)
+    /// `PlaylistRoute(playlistId)`
+    case playlist(playlistId: Int)
+    /// `SharedPlaylistRoute(shareId, invite)`, opened by `https://tabslite.com/playlist/{shareId}`, or with
+    /// `?invite={secret}` by an invite link to a playlist shared with people
+    case sharedPlaylist(shareId: String, invite: String? = nil)
+    /// `SearchRoute(query)`
+    case search(query: String)
+    /// `ArtistSongsRoute(artistId)`
+    case artistSongs(artistId: String)
+
+    /// `SongVersionRoute(songId, type)`
+    case songVersion(songId: String, type: TabType?)
+    /// `CreateTabContentRoute(importUri, songQuery)` (`navigateToCreateTab`): a new tab whose song is picked in the
+    /// editor, starting with a search for `songQuery`
+    case createTab(importUri: URL?, songQuery: String? = nil)
+    /// `CreateTabContentRoute(songId, tabId, editTabId, importUri, editOwn)`: `editOwn` changes the user's own private
+    /// or pending tab `editTabId` in place (`navigateToEditOwnTab`) rather than suggesting a fix to it
+    case createTabContent(songId: String, tabId: String?, editTabId: String?, importUri: URL?, editOwn: Bool = false)
+    /// `AccountRoute`
+    case account
+    /// `AdvancedSettingsRoute`
+    case advancedSettings
+    /// `TuningPickerRoute(instrument)`
+    case tuningPicker(instrument: TunerInstrument?)
+}
+
+/// The tab bar's sections
+enum AppTab: String, CaseIterable, Hashable {
+    case favorites, popular, playlists, tuner, search
+}
+
+/// Where the user is: the selected tab and each tab's navigation stack. Screens navigate through it, as
+/// Android screens call the navigation lambdas `RootNavHost.kt` passes them.
+@Observable
+final class Router {
+    var selectedTab: AppTab = .favorites
+    var paths: [AppTab: [Route]] = [:]
+
+    /// `launchArguments` can open a screen at launch (`-tab`, `-route`), for CI screenshots
+    init(launchArguments: LaunchArguments? = nil) {
+        if let tab = launchArguments?.tab { selectedTab = tab }
+        if launchArguments?.opensSettings == true { showingSettings = true }
+        if let url = launchArguments?.route { open(url) }
+    }
+
+    /// The tabs that show the tab picked beside their list on a wide (regular width) window, as
+    /// `TabListDetail` does on Android
+    static let splitTabs: Set<AppTab> = [.favorites, .popular, .playlists, .search]
+
+    /// Whether the window is wide enough to show a tab beside the list (set by `RootView` from the horizontal
+    /// size class). Tabs opened from the lists of `splitTabs` then go to `details` instead of their stack.
+    private(set) var isSplit = false
+
+    /// The tab shown beside each of `splitTabs`' lists on a wide window
+    var details: [AppTab: Route] = [:]
+
+    /// Whether the user hid the list beside the tab, to play
+    var listHidden = false
+
+    /// Whether the settings are open, in a sheet over the tabs
+    var showingSettings = false
+
+    /// The screens opened on top of the settings, in their sheet
+    var settingsPath: [Route] = []
+
+    func setSplit(_ split: Bool) {
+        guard split != isSplit else { return }
+        isSplit = split
+        for tab in Router.splitTabs {
+            if split {
+                // the tab open on top of a list moves beside it
+                if let last = paths[tab]?.last, Router.isTabRoute(last) {
+                    paths[tab]?.removeLast()
+                    details[tab] = last
+                }
+            } else if let detail = details.removeValue(forKey: tab) {
+                // and back on top of it when the window gets narrow
+                paths[tab, default: []].append(detail)
+            }
+        }
+        listHidden = false
+    }
+
+    /// Whether a window has already taken the launch arguments, which only open a screen in the first one
+    @MainActor private static var launchArgumentsTaken = false
+
+    /// The router of a new window: each window (scene) has its own, so iPad windows navigate independently.
+    /// The first window opens the launch arguments' screen; a window opened with a link (`openWindow`) opens it.
+    @MainActor
+    static func forNewWindow(opening link: URL?) -> Router {
+        let router = launchArgumentsTaken ? Router() : Router(launchArguments: LaunchArguments.current)
+        launchArgumentsTaken = true
+        if let link { router.open(link) }
+        return router
+    }
+
+    /// Whether `route` shows a tab (the routes `TabListDetail` shows beside a list)
+    static func isTabRoute(_ route: Route) -> Bool {
+        switch route {
+        case .tab, .playlistEntry: return true
+        case .playlist, .sharedPlaylist, .search, .artistSongs, .songVersion, .createTab, .createTabContent, .account,
+             .advancedSettings, .tuningPicker:
+            return false
+        }
+    }
+
+    /// Whether `route` opens beside the list of the selected tab rather than on top of it
+    private func opensBeside(_ route: Route, in tab: AppTab) -> Bool {
+        isSplit && Router.splitTabs.contains(tab) && Router.isTabRoute(route)
+    }
+
+    func path(_ tab: AppTab) -> Binding<[Route]> {
+        // NavigationLinks append here rather than through `push`, so a tab they open on a wide window goes beside
+        // the list
+        Binding(get: { self.paths[tab] ?? [] }, set: { newValue in
+            var routes = newValue
+            if let last = routes.last, self.opensBeside(last, in: tab) {
+                routes.removeLast()
+                self.details[tab] = last
+            }
+            self.paths[tab] = routes
+        })
+    }
+
+    /// The tab beside the list of `tab`, on a wide window
+    func detail(_ tab: AppTab) -> Route? { details[tab] }
+
+    private var current: [Route] {
+        get { paths[selectedTab] ?? [] }
+        set { paths[selectedTab] = newValue }
+    }
+
+    func push(_ route: Route) {
+        if showingSettings {
+            switch route {
+            case .account, .advancedSettings:
+                settingsPath.append(route)
+                return
+            default:
+                // the others belong to a tab, which the settings cover
+                showingSettings = false
+            }
+        }
+        if opensBeside(route, in: selectedTab) {
+            details[selectedTab] = route
+            return
+        }
+        current.append(route)
+    }
+
+    func pop() {
+        if showingSettings {
+            if !settingsPath.isEmpty { settingsPath.removeLast() }
+            return
+        }
+        if !current.isEmpty { current.removeLast() }
+    }
+
+    func popToRoot() { current = [] }
+
+    /// `swapToTab`: open another version of the tab in place of this one, so Back skips it
+    func swapToTab(tabId: String) {
+        // beside a list, `push` replaces the tab there
+        if !opensBeside(.tab(tabId: tabId), in: selectedTab), case .tab = current.last { current.removeLast() }
+        push(.tab(tabId: tabId))
+    }
+
+    /// `navigateToPlaylistEntry`: the next or previous song in a playlist replaces the current one
+    func openPlaylistEntry(entryId: Int) {
+        if !opensBeside(.playlistEntry(entryId: entryId), in: selectedTab), case .playlistEntry = current.last { current.removeLast() }
+        push(.playlistEntry(entryId: entryId))
+    }
+
+    /// A shared playlist's saved copy replaces the shared playlist
+    func replaceTop(with route: Route) {
+        if !current.isEmpty { current.removeLast() }
+        push(route)
+    }
+
+    func showTab(_ tab: AppTab) { selectedTab = tab }
+
+    /// The cast bar asked for the remote, which the tab screen showing next pulls up (and clears)
+    var openRemote = false
+
+    /// Whether the picker of TVs is open, which the Cast button asks for and `RootView` shows
+    var castPickerOpen = false
+
+    /// ⌘F asked for the search field, which the search field showing next takes (and clears)
+    var searchRequested = false
+
+    /// ⌘F: open the search field of the screen showing, or the Search tab's when this one has none
+    func requestSearch() {
+        showingSettings = false
+        switch current.last {
+        case .search, .artistSongs, .songVersion: break
+        case nil, .tab, .playlistEntry, .playlist, .sharedPlaylist, .createTab, .createTabContent, .account,
+             .advancedSettings, .tuningPicker:
+            selectedTab = .search
+            popToRoot()
+        }
+        searchRequested = true
+    }
+
+    /// Open a Universal Link (`https://tabslite.com/...`) or `tabslite://` link: a search on the Search tab, the
+    /// account and settings in the settings, and anything else on the current tab
+    func open(_ url: URL) {
+        guard let route = Router.route(for: url) else { return }
+        switch route {
+        case .account: openAccount()
+        case .advancedSettings:
+            settingsPath = [route]
+            showingSettings = true
+        case .search:
+            showingSettings = false
+            selectedTab = .search
+            push(route)
+        default:
+            push(route)
+        }
+    }
+
+    /// Open the account screen in the settings, unless it's showing already
+    func openAccount() {
+        if case .account = showingSettings ? settingsPath.last : current.last { return }
+        settingsPath = [.account]
+        showingSettings = true
+    }
+
+    /// How an email sign-in link went, shown over the window (`SignInLinks`)
+    var signInNotice: SignInNotice?
+
+    /// The route a link opens: the deep links Android registers, plus the launch routes CI uses
+    static func route(for url: URL) -> Route? {
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let host = url.host?.lowercased() ?? ""
+        // https://tabslite.com/tab/{id} -> ["tab", id]; tabslite://tab/{id} -> host "tab", [id]
+        let segments = url.scheme == "tabslite" ? [host] + parts : parts
+        guard url.scheme == "tabslite" || host == "tabslite.com" || host == "www.tabslite.com", let first = segments.first else { return nil }
+        let arg = segments.count > 1 ? segments[1] : nil
+        // the secret of an invite to a private tab or playlist (SharingRules.inviteToJoin)
+        let invite = SharingRules.inviteSecret(in: url)
+        switch (first, arg) {
+        case ("tab", let id?): return .tab(tabId: TabLink.normalizeTabId(id), invite: invite)
+        case ("playlist", let id?): return .sharedPlaylist(shareId: id, invite: invite)
+        case ("entry", let id?): return Int(id).map { .playlistEntry(entryId: $0) }
+        case ("myplaylist", let id?): return Int(id).map { .playlist(playlistId: $0) }
+        case ("search", let q?): return .search(query: q)
+        case ("song", let id?): return .songVersion(songId: id, type: nil)
+        case ("artist", let id?): return .artistSongs(artistId: id)
+        case ("create", nil): return .createTab(importUri: nil, songQuery: URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value)
+        case ("create", let songId?): return .createTabContent(songId: songId, tabId: segments.count > 2 ? segments[2] : nil, editTabId: nil, importUri: nil)
+        case ("createsong", _): return .createTab(importUri: nil, songQuery: arg)
+        case ("account", _): return .account
+        case ("settings", "advanced"): return .advancedSettings
+        case ("tunings", _): return .tuningPicker(instrument: arg.flatMap(TunerInstrument.init(rawValue:)))
+        default: return nil
+        }
+    }
+}

@@ -1,0 +1,209 @@
+package com.gbros.tabslite
+
+import com.gbros.tabslite.utilities.NetworkConditions
+import com.gbros.tabslite.data.ChordFollowRecordingStore
+import com.gbros.tabslite.data.NoStoreReview
+import com.gbros.tabslite.data.StoreReview
+import com.gbros.tabslite.utilities.RemoteSettings
+import androidx.sqlite.SQLiteException
+import com.gbros.tabslite.audio.AudioInput
+import com.gbros.tabslite.audio.AudioOutput
+import com.gbros.tabslite.data.AccountAuth
+import com.gbros.tabslite.data.AccountFunctions
+import com.gbros.tabslite.data.AccountRepository
+import com.gbros.tabslite.data.AppDatabase
+import com.gbros.tabslite.data.DataAccess
+import com.gbros.tabslite.data.cast.CastRepository
+import com.gbros.tabslite.data.cast.CastReceiver
+import com.gbros.tabslite.data.cast.CastReceiverTransport
+import com.gbros.tabslite.data.cast.CastTransport
+import com.gbros.tabslite.data.cast.NoCastReceiverTransport
+import com.gbros.tabslite.data.cast.NoCastTransport
+import com.gbros.tabslite.data.DefaultData
+import com.gbros.tabslite.data.EntitlementSource
+import com.gbros.tabslite.data.GoogleSignIn
+import com.gbros.tabslite.data.PlaylistRepository
+import com.gbros.tabslite.data.ProPurchases
+import com.gbros.tabslite.data.SettingsRepository
+import com.gbros.tabslite.data.TabCacheCleaner
+import com.gbros.tabslite.data.TabRepository
+import com.gbros.tabslite.data.UsageReporter
+import com.gbros.tabslite.data.sync.RemotePlaylistStore
+import com.gbros.tabslite.ui.tab.TabPdfWriter
+import com.gbros.tabslite.utilities.DocumentFiles
+import com.gbros.tabslite.utilities.ErrorReports
+import com.gbros.tabslite.utilities.FeedbackSender
+import com.gbros.tabslite.utilities.TAG
+import com.gbros.tabslite.utilities.TabsBackend
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlin.concurrent.atomics.AtomicBoolean
+
+/**
+ * One per process. An edition without accounts passes the `No*` stand-ins (`data/NoAccounts.kt`).
+ * If [storageFull], the platform copies the saved data in before calling [startBackgroundWork].
+ */
+open class AppContainer(
+    /** Which edition this build is */
+    val edition: Edition,
+    /** What this build runs on */
+    platform: AppPlatform,
+    /** The saved database, or an in-memory one if [storageFull] */
+    val database: AppDatabase,
+    /** The network layer the repositories fetch from and send to */
+    val backend: TabsBackend,
+    auth: AccountAuth,
+    googleSignIn: GoogleSignIn,
+    entitlements: EntitlementSource,
+    accountFunctions: AccountFunctions,
+    purchases: (CoroutineScope) -> ProPurchases,
+    remotePlaylists: RemotePlaylistStore,
+    /** Reads and writes the files the user picks */
+    val documents: DocumentFiles,
+    /** Writes a tab as a PDF, for export */
+    val tabPdfWriter: TabPdfWriter,
+    /** Sends the user's feedback */
+    val feedback: FeedbackSender,
+    /** Creates a new microphone input on each call */
+    private val newAudioInput: () -> AudioInput,
+    /** Creates a new speaker output on each call */
+    private val newAudioOutput: () -> AudioOutput,
+    /** Gives the space freed inside the database file back to the device (`VACUUM` on Android) */
+    private val compactDatabase: () -> Unit,
+    /** Whether the storage was too full for the saved database, so the app runs on an in-memory copy */
+    val storageFull: Boolean = false,
+    /** The phone's connection to the TV app, started once the account has Pro */
+    private val castTransport: CastTransport = NoCastTransport,
+    castReceiverTransport: CastReceiverTransport = NoCastReceiverTransport,
+    /** Settings changed without a release, such as how many chord following sessions are recorded */
+    private val remoteSettings: RemoteSettings = RemoteSettings.None,
+    /** Whether the connection is metered, so large uploads wait */
+    network: NetworkConditions = NetworkConditions.Unknown,
+    /** Where chord following recordings are uploaded */
+    recordingStore: ChordFollowRecordingStore = ChordFollowRecordingStore.None,
+    /** The store's review sheet, shown once per account after a 5-star rating */
+    val storeReview: StoreReview = NoStoreReview,
+) {
+    /** The database's only DAO */
+    private val dataAccess: DataAccess get() = database.dataAccess()
+
+    /** For work that outlives any one screen; runs on [Dispatchers.IO] */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The user's settings */
+    val settings: SettingsRepository by lazy { SettingsRepository(dataAccess) }
+
+    /** Tabs, search, song versions, chord shapes and creating songs and tabs */
+    val tabs: TabRepository by lazy { TabRepository(dataAccess, backend, scope = appScope, remoteSettings = remoteSettings, network = network, recordingStore = recordingStore) }
+
+    /** Sign-in, Pro status and purchases */
+    val account: AccountRepository by lazy {
+        AccountRepository(
+            dataAccess = dataAccess,
+            scope = appScope,
+            auth = auth,
+            googleSignIn = googleSignIn,
+            entitlements = entitlements,
+            functions = accountFunctions,
+            purchases = purchases(appScope),
+            accountsAvailable = edition.accountsAvailable,
+            proAvailable = edition.proAvailable,
+        )
+    }
+
+    /** Playlists and Favorites, with backups, sharing and sync */
+    val playlists: PlaylistRepository by lazy { PlaylistRepository(database, backend, account, remotePlaylists, appScope) }
+
+    /** The phone as a remote for the TV app; casting only happens with a real [CastTransport] */
+    val cast: CastRepository by lazy { CastRepository(castTransport, appScope) }
+
+    /** The TV app as that remote controls it; commands only arrive with a real [CastReceiverTransport] */
+    val castReceiver: CastReceiver by lazy { CastReceiver(castReceiverTransport, appScope) }
+
+    /** Not reported while storage is full: the in-memory database would forget that it was reported. */
+    private val usage by lazy {
+        UsageReporter({ dataAccess }, settings, platform, account::awaitSignedInAndPro)
+    }
+
+    /** Reports the app's use, if due, [USAGE_REPORT_DELAY_MS] from now; not while [storageFull] */
+    private fun reportUsage() {
+        if (storageFull) return
+        appScope.launch {
+            // give the account and its Pro status time to load, since they're reported too
+            delay(USAGE_REPORT_DELAY_MS)
+            usage.reportIfDue()
+        }
+    }
+
+    /** Each screen that listens gets its own. */
+    fun newAudioInput(): AudioInput = newAudioInput.invoke()
+
+    /** A new speaker output, for the tuner's reference tones */
+    fun newAudioOutput(): AudioOutput = newAudioOutput.invoke()
+
+    /** Whether [startBackgroundWork] has run, so it only runs once */
+    private val backgroundWorkStarted = AtomicBoolean(false)
+
+    /** Whether [startBackgroundWork] has run */
+    protected val isBackgroundWorkStarted: Boolean get() = backgroundWorkStarted.load()
+
+    /**
+     * Only the first call does anything. If [storageFull], playlists aren't synced, since sync would
+     * take the in-memory playlists, whose changes are lost, for the real ones.
+     */
+    open fun startBackgroundWork() {
+        if (!backgroundWorkStarted.compareAndSet(false, true)) return
+        startWork()
+    }
+
+    /** Starts the account, playlists and Pro's cast transport, inserts the default rows and reports usage */
+    protected open fun startWork() {
+        account.start()
+        playlists.start(sync = !storageFull)
+        // not from the in-memory copy, which would forget that they were claimed
+        if (edition.accountsAvailable && !storageFull) appScope.launch { tabs.claimOldTabsOnSignIn(account.signedInUid) }
+        appScope.launch { remoteSettings.refresh() }
+        appScope.launch {
+            account.isPlus.first { it }
+            castTransport.start()
+        }
+
+        appScope.launch {
+            // a full or failing disk shows up here: log instead of crashing; the rows are re-inserted on
+            // every launch
+            try {
+                DefaultData.insert(dataAccess)
+            } catch (ex: SQLiteException) {
+                ErrorReports.unexpected(TAG, "Couldn't insert the default playlists: ${ex.message}", ex, "data.default_playlists")
+            }
+        }
+        reportUsage()
+    }
+
+    /**
+     * Downloads that failed while the app was in the background (where the system may block its
+     * network access) are tried again.
+     */
+    open fun onAppForeground() {
+        account.onAppForeground()
+        if (!isBackgroundWorkStarted) return
+        playlists.retryMissingTabDownloads()
+        reportUsage()
+    }
+
+    /** The app went to the background: sends the tab views the backend is holding, before the app may be stopped */
+    open fun onAppBackground() {
+        appScope.launch { backend.flushTabViews() }
+    }
+
+    /** Clears cached tabs' content when storage is low, at most once a day */
+    protected val tabCache by lazy { TabCacheCleaner(tabs, dataAccess, compactDatabase = compactDatabase) }
+}
+
+/** How long after the app starts or comes to the foreground its use is reported, in ms */
+private const val USAGE_REPORT_DELAY_MS = 15_000L

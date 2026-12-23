@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- targetSandboxVersion stays: Android refuses an update that lowers it -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:targetSandboxVersion="2">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- the tuner and chord-following autoscroll listen to the instrument; audio is analyzed in memory and never recorded -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <!-- the tuner and chord following need a microphone, but the rest of the app doesn't -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- also runs on TVs, used with a remote (no touchscreen) -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+
+    <application
+        android:name=".TabsLiteApplication"
+        android:icon="@mipmap/ic_launcher"
+        android:banner="@mipmap/ic_banner"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:allowBackup="true"
+        android:fullBackupOnly="true"
+        android:backupAgent=".TabsLiteBackupAgent"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules">
+        <!-- singleTask: a link opened from another app (a browser, email) goes to onNewIntent of
+             the running activity, which opens it over what's open, instead of a new activity
+             restarting the app's task -->
+        <activity
+            android:name=".HomeActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.Design.NoActionBar">
+
+            <!-- Intent filter for opening app normally -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+
+            <!-- Intent filter for opening web links: only the pages the app has a screen for, so the
+                 browser opens the rest of the website -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="tabslite.com" />
+                <data android:pathPrefix="/tab/" />
+                <data android:pathPrefix="/playlist/" />
+                <data android:path="/tv" />
+                <!-- the website's home page opens the app's; an address without the slash has an empty path -->
+                <data android:path="/" />
+                <data android:path="" tools:ignore="AppLinkUrlError" />
+            </intent-filter>
+            <!-- app/src/full's manifest adds the email sign-in links -->
+        </activity>
+
+    <!-- app/src/firebase's manifest, for full and amazon, adds Sentry's settings -->
+</application>
+
+</manifest>

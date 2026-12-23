@@ -1,0 +1,344 @@
+package com.gbros.tabslite.data
+
+import com.gbros.tabslite.utilities.AppLog
+import com.gbros.tabslite.audio.ChordFollowCalibration
+import com.gbros.tabslite.data.cast.SavedTv
+import com.gbros.tabslite.data.chord.ChordCustomization
+import com.gbros.tabslite.data.chord.ChordNotation
+import com.gbros.tabslite.data.chord.ChordProfile
+import com.gbros.tabslite.data.chord.ChordTuning
+import com.gbros.tabslite.data.chord.Instrument
+import com.gbros.tabslite.data.tab.TabType
+import com.gbros.tabslite.data.tuner.Note
+import com.gbros.tabslite.data.tuner.StoredCustomTuning
+import com.gbros.tabslite.data.tuner.TunerMode
+import com.gbros.tabslite.data.tuner.Tuning
+import com.gbros.tabslite.ui.common.PlaylistsSortBy
+import com.gbros.tabslite.ui.common.SortBy
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
+
+/** Stored as rows in the [Preference] table; a missing or unreadable row means the default. */
+data class Settings(
+    /** The order Favorites is shown in */
+    val favoritesSort: SortBy = SortBy.DateAdded,
+    /** The order Popular is shown in */
+    val popularSort: SortBy = SortBy.Popularity,
+    /** The order the user's playlists are listed in */
+    val playlistSort: PlaylistsSortBy = PlaylistsSortBy.Name,
+
+    /** Slider position (0 to 1), for tabs without their own saved speed */
+    val autoscrollSpeed: Float = 0.5f,
+    /** The instrument chords are shown for */
+    val instrument: Instrument = Instrument.Guitar,
+    /** Whether chord and note names are written with flats rather than sharps */
+    val useFlats: Boolean = false,
+    /** How chord and note names are written */
+    val chordNotation: ChordNotation = ChordNotation.English,
+    /** The app's theme */
+    val appTheme: ThemeSelection = ThemeSelection.System,
+
+    /**
+     * In portrait. Landscape has its own setting, since the chords go down the side there rather
+     * than taking height from the tab.
+     */
+    val pinChords: Boolean = false,
+    /** Whether the chords are pinned down the side of the tab in landscape */
+    val pinChordsInLandscape: Boolean = true,
+
+    /** Null to fit the chords to the screen until the user chooses. A narrow screen can show fewer. */
+    val pinnedChordColumns: Int? = null,
+    /** How many rows of chords are pinned across the top in portrait; null for one, until the user drags it taller */
+    val pinnedChordRows: Int? = null,
+    /** The font tab content is shown in */
+    val fontStyle: FontStyle = FontStyle.Modern,
+    /** What a page turner, foot pedal or keyboard press does on the tab screen */
+    val pageTurnerMode: PageTurnerMode = PageTurnerMode.Autoscroll,
+    /** How autoscroll moves through a tab */
+    val autoscrollMode: AutoscrollMode = AutoscrollMode.Timed,
+
+    /** From 0 to 1. A Tabs Lite Pro setting, so read it with [autoscrollButtonOpacity] (isPlus). */
+    val autoscrollButtonOpacity: Float = DEFAULT_AUTOSCROLL_BUTTON_OPACITY,
+
+    /** A Tabs Lite Pro setting, so read it with [autoscrollHideSystemBars] (isPlus) */
+    val autoscrollHideSystemBars: Boolean = false,
+    /** The ID of the tuning selected in the tuner, or null if none has been picked yet */
+    val tunerTuningId: String? = null,
+    /** The tuner's mode */
+    val tunerMode: TunerMode = TunerMode.Auto,
+    /** The tuner's reference pitch for A4, in Hz, between [Note.MIN_A4_HZ] and [Note.MAX_A4_HZ] */
+    val tunerA4Hz: Double = Note.DEFAULT_A4_HZ,
+    /** Whether the tuner vibrates when another string comes in tune */
+    val tunerHaptics: Boolean = true,
+    /** The tunings the user made for the tuner; ones that can't be read are left out */
+    val customTunings: List<Tuning> = emptyList(),
+
+    /** Never empty */
+    val searchTabTypes: Set<TabType> = TabType.DEFAULT_SEARCH_TYPES,
+
+    /** From 0 (majors only) to [ChordProfile.ORIGINAL_LEVEL] (every chord as written) */
+    val chordSimplifyLevel: Int = ChordProfile.ORIGINAL_LEVEL,
+
+    /** Whether [chordCustomization] is on. It only applies with Tabs Lite Pro. */
+    val chordSimplifyCustom: Boolean = false,
+    /** The user's changes to the simplify levels' chords */
+    val chordCustomization: ChordCustomization = ChordCustomization(),
+
+    /** By the tuning's notes. An instrument that isn't in it uses its standard tuning. */
+    val chordTunings: Map<Instrument, String> = emptyMap(),
+    /** How chord following reads this device's microphone, from the last calibration that helped */
+    val chordFollowCalibration: ChordFollowCalibration = ChordFollowCalibration.DEFAULT,
+    /** Whether the user asked not to be shown again which formats Import tab reads */
+    val importTabFormatsDismissed: Boolean = false,
+    /** Whether the tip that a long press opens a chord's chart while following chords has been shown */
+    val chordFollowTapTipShown: Boolean = false,
+    /** The Apple TVs that were cast to, which the cast picker lists even while the app is closed there */
+    val savedAppleTvs: List<SavedTv> = emptyList(),
+) {
+    /** Null for every chord as written */
+    fun chordProfile(isPlus: Boolean): ChordProfile? =
+        ChordProfile.effective(chordSimplifyLevel, chordCustomization.takeIf { chordSimplifyCustom && isPlus })
+
+    /** Null for an instrument without strings */
+    fun chordTuning(instrument: Instrument, isPlus: Boolean): ChordTuning? =
+        ChordTuning.find(instrument, chordTunings[instrument])?.takeIf { !it.isPlus || isPlus }
+            ?: ChordTuning.standard(instrument)
+
+    /** The chosen opacity is kept without Pro, so it's back if Pro is */
+    fun autoscrollButtonOpacity(isPlus: Boolean): Float =
+        if (isPlus) autoscrollButtonOpacity else DEFAULT_AUTOSCROLL_BUTTON_OPACITY
+
+    /** Whether the system bars are hidden while autoscroll runs: as chosen with Tabs Lite Pro, and never without it */
+    fun autoscrollHideSystemBars(isPlus: Boolean): Boolean = isPlus && autoscrollHideSystemBars
+
+    companion object {
+        /** Log tag */
+        private const val TAG = "tabslite.Settings"
+
+        /** The autoscroll button's opacity until one is chosen, and always without Tabs Lite Pro */
+        private const val DEFAULT_AUTOSCROLL_BUTTON_OPACITY = 0.5f
+
+        /** Settings from stored values keyed by [Preference] name; a missing or unreadable value is the default */
+        fun fromPreferences(values: Map<String, String>): Settings {
+            val defaults = Settings()
+            return Settings(
+                favoritesSort = values[Preference.FAVORITES_SORT].toEnumOr(defaults.favoritesSort),
+                popularSort = values[Preference.POPULAR_SORT].toEnumOr(defaults.popularSort),
+                playlistSort = values[Preference.PLAYLIST_SORT].toEnumOr(defaults.playlistSort),
+                autoscrollSpeed = values[Preference.AUTOSCROLL_DELAY]?.toFloatOrNull() ?: defaults.autoscrollSpeed,
+                instrument = values[Preference.INSTRUMENT].toEnumOr(defaults.instrument),
+                useFlats = values[Preference.USE_FLATS]?.toBooleanStrictOrNull() ?: defaults.useFlats,
+                chordNotation = values[Preference.CHORD_NOTATION].toEnumOr(defaults.chordNotation),
+                appTheme = values[Preference.APP_THEME].toEnumOr(defaults.appTheme),
+                pinChords = values[Preference.PIN_CHORDS]?.toBooleanStrictOrNull() ?: defaults.pinChords,
+                pinChordsInLandscape = values[Preference.PIN_CHORDS_LANDSCAPE]?.toBooleanStrictOrNull() ?: defaults.pinChordsInLandscape,
+                pinnedChordColumns = values[Preference.PINNED_CHORD_COLUMNS]?.toIntOrNull()?.takeIf { it >= 1 },
+                pinnedChordRows = values[Preference.PINNED_CHORD_ROWS]?.toIntOrNull()?.takeIf { it >= 1 },
+                fontStyle = values[Preference.FONT_STYLE].toEnumOr(defaults.fontStyle),
+                pageTurnerMode = values[Preference.PAGE_TURNER_MODE].toEnumOr(defaults.pageTurnerMode),
+                autoscrollMode = values[Preference.AUTOSCROLL_MODE].toEnumOr(defaults.autoscrollMode),
+                autoscrollButtonOpacity = values[Preference.AUTOSCROLL_BUTTON_OPACITY]?.toFloatOrNull()?.takeIf { !it.isNaN() }?.coerceIn(0f, 1f)
+                    ?: defaults.autoscrollButtonOpacity,
+                autoscrollHideSystemBars = values[Preference.AUTOSCROLL_HIDE_SYSTEM_BARS]?.toBooleanStrictOrNull()
+                    ?: defaults.autoscrollHideSystemBars,
+                tunerTuningId = values[Preference.TUNER_TUNING_ID],
+                tunerMode = values[Preference.TUNER_MODE].toEnumOr(defaults.tunerMode),
+                tunerA4Hz = values[Preference.TUNER_A4]?.toDoubleOrNull()?.coerceIn(Note.MIN_A4_HZ, Note.MAX_A4_HZ) ?: defaults.tunerA4Hz,
+                tunerHaptics = values[Preference.TUNER_HAPTICS]?.toBooleanStrictOrNull() ?: defaults.tunerHaptics,
+                customTunings = parseCustomTunings(values[Preference.TUNER_CUSTOM_TUNINGS]),
+                searchTabTypes = parseTabTypes(values[Preference.SEARCH_TAB_TYPES]) ?: defaults.searchTabTypes,
+                chordSimplifyLevel = values[Preference.CHORD_SIMPLIFY_LEVEL]?.toIntOrNull()?.takeIf { it in 0..ChordProfile.ORIGINAL_LEVEL }
+                    ?: defaults.chordSimplifyLevel,
+                chordSimplifyCustom = values[Preference.CHORD_SIMPLIFY_CUSTOM]?.toBooleanStrictOrNull() ?: defaults.chordSimplifyCustom,
+                chordCustomization = parseChordCustomization(values[Preference.CHORD_SIMPLIFY_CUSTOMIZATION]),
+                chordTunings = parseChordTunings(values[Preference.CHORD_TUNINGS]),
+                chordFollowCalibration = parseChordFollowCalibration(values[Preference.CHORD_FOLLOW_CALIBRATION]),
+                importTabFormatsDismissed = values[Preference.IMPORT_TAB_FORMATS_DISMISSED]?.toBooleanStrictOrNull()
+                    ?: defaults.importTabFormatsDismissed,
+                chordFollowTapTipShown = values[Preference.CHORD_FOLLOW_TAP_TIP_SHOWN]?.toBooleanStrictOrNull()
+                    ?: defaults.chordFollowTapTipShown,
+                savedAppleTvs = parseSavedAppleTvs(values[Preference.SAVED_APPLE_TVS]),
+            )
+        }
+
+        /** The known tunings in a JSON map of instrument name to notes; unknown instruments and tunings are left out */
+        private fun parseChordTunings(json: String?): Map<Instrument, String> {
+            if (json.isNullOrBlank()) return emptyMap()
+            return try {
+                Json.decodeFromString<Map<String, String>>(json).mapNotNull { (name, notes) ->
+                    val instrument = Instrument.entries.firstOrNull { it.name == name } ?: return@mapNotNull null
+                    if (ChordTuning.forInstrument(instrument).none { it.notes == notes }) return@mapNotNull null
+                    instrument to notes
+                }.toMap()
+            } catch (ex: Exception) {
+                AppLog.w(TAG, "Couldn't read chord tunings: ${ex.message}", ex)
+                emptyMap()
+            }
+        }
+
+        /** The constant named by this, or [default] if there's none */
+        private inline fun <reified T : Enum<T>> String?.toEnumOr(default: T): T =
+            enumValues<T>().firstOrNull { it.name == this } ?: default
+
+        /** Null if it names none */
+        private fun parseTabTypes(names: String?): Set<TabType>? {
+            val types = names?.split(',')?.mapNotNull { name -> TabType.entries.firstOrNull { it.name == name.trim() } }?.toSet()
+            return types?.ifEmpty { null }
+        }
+
+        /** The custom tunings in [json]; empty if it's missing or unreadable */
+        private fun parseCustomTunings(json: String?): List<Tuning> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                Json.decodeFromString<List<StoredCustomTuning>>(json).mapNotNull { it.toTuning() }
+            } catch (ex: Exception) {
+                AppLog.w(TAG, "Couldn't read custom tunings: ${ex.message}", ex)
+                emptyList()
+            }
+        }
+
+        /** The Apple TVs in [json]; empty if it's missing or unreadable */
+        private fun parseSavedAppleTvs(json: String?): List<SavedTv> {
+            if (json.isNullOrBlank()) return emptyList()
+            return try {
+                lenientJson.decodeFromString<List<SavedTv>>(json)
+            } catch (ex: Exception) {
+                AppLog.w(TAG, "Couldn't read the saved Apple TVs: ${ex.message}", ex)
+                emptyList()
+            }
+        }
+
+        /** The calibration in [json], or the default if it's missing or unreadable */
+        internal fun parseChordFollowCalibration(json: String?): ChordFollowCalibration {
+            if (json.isNullOrBlank()) return ChordFollowCalibration.DEFAULT
+            return try {
+                lenientJson.decodeFromString<ChordFollowCalibration>(json)
+            } catch (ex: Exception) {
+                AppLog.w(TAG, "Couldn't read the chord following calibration: ${ex.message}", ex)
+                ChordFollowCalibration.DEFAULT
+            }
+        }
+
+        /** Skips fields a newer version added, so going back a version keeps the rest of the calibration */
+        private val lenientJson = Json { ignoreUnknownKeys = true }
+
+        /** The customization in [json], or no changes if it's missing or unreadable */
+        internal fun parseChordCustomization(json: String?): ChordCustomization {
+            if (json.isNullOrBlank()) return ChordCustomization()
+            return try {
+                Json.decodeFromString<ChordCustomization>(json)
+            } catch (ex: Exception) {
+                AppLog.w(TAG, "Couldn't read chord customization: ${ex.message}", ex)
+                ChordCustomization()
+            }
+        }
+    }
+}
+
+/** Reads and saves the user's [Settings] */
+class SettingsRepository(private val dataAccess: DataAccess) {
+    /** The current settings, emitted again whenever they change */
+    val settings: Flow<Settings> = dataAccess.observePreferences()
+        .map { rows -> Settings.fromPreferences(rows.associate { row -> row.name to row.value }) }
+        .distinctUntilChanged()
+
+    /** One setting, emitted again only when that setting changes */
+    fun <T> observe(setting: (Settings) -> T): Flow<T> = settings.map(setting).distinctUntilChanged()
+
+    /** The settings as they are now */
+    suspend fun current(): Settings = settings.first()
+
+    /** Saves [Settings.favoritesSort] */
+    suspend fun setFavoritesSort(sortBy: SortBy) = save(Preference.FAVORITES_SORT, sortBy.name)
+    /** Saves [Settings.popularSort] */
+    suspend fun setPopularSort(sortBy: SortBy) = save(Preference.POPULAR_SORT, sortBy.name)
+    /** Saves [Settings.playlistSort] */
+    suspend fun setPlaylistSort(sortBy: PlaylistsSortBy) = save(Preference.PLAYLIST_SORT, sortBy.name)
+    /** Saves [Settings.autoscrollSpeed], a slider position from 0 to 1 */
+    suspend fun setAutoscrollSpeed(sliderPosition: Float) = save(Preference.AUTOSCROLL_DELAY, sliderPosition.toString())
+    /** Saves [Settings.instrument] */
+    suspend fun setInstrument(instrument: Instrument) = save(Preference.INSTRUMENT, instrument.name)
+    /** Saves [Settings.useFlats] */
+    suspend fun setUseFlats(useFlats: Boolean) = save(Preference.USE_FLATS, useFlats.toString())
+    /** Saves [Settings.chordNotation] */
+    suspend fun setChordNotation(notation: ChordNotation) = save(Preference.CHORD_NOTATION, notation.name)
+    /** Saves [Settings.appTheme] */
+    suspend fun setAppTheme(theme: ThemeSelection) = save(Preference.APP_THEME, theme.name)
+    /** Saves [Settings.pinChords] */
+    suspend fun setPinChords(pinChords: Boolean) = save(Preference.PIN_CHORDS, pinChords.toString())
+    /** Saves [Settings.pinChordsInLandscape] */
+    suspend fun setPinChordsInLandscape(pinChords: Boolean) = save(Preference.PIN_CHORDS_LANDSCAPE, pinChords.toString())
+    /** Saves [Settings.pinnedChordColumns], at least 1 */
+    suspend fun setPinnedChordColumns(columns: Int) = save(Preference.PINNED_CHORD_COLUMNS, columns.coerceAtLeast(1).toString())
+    /** Saves [Settings.pinnedChordRows], at least 1 */
+    suspend fun setPinnedChordRows(rows: Int) = save(Preference.PINNED_CHORD_ROWS, rows.coerceAtLeast(1).toString())
+    /** Saves [Settings.fontStyle] */
+    suspend fun setFontStyle(style: FontStyle) = save(Preference.FONT_STYLE, style.name)
+    /** Saves [Settings.pageTurnerMode] */
+    suspend fun setPageTurnerMode(mode: PageTurnerMode) = save(Preference.PAGE_TURNER_MODE, mode.name)
+    /** Saves [Settings.autoscrollMode] */
+    suspend fun setAutoscrollMode(mode: AutoscrollMode) = save(Preference.AUTOSCROLL_MODE, mode.name)
+    /** Saves [Settings.autoscrollButtonOpacity], clamped to 0 to 1 */
+    suspend fun setAutoscrollButtonOpacity(opacity: Float) =
+        save(Preference.AUTOSCROLL_BUTTON_OPACITY, opacity.coerceIn(0f, 1f).toString())
+    /** Saves [Settings.autoscrollHideSystemBars] */
+    suspend fun setAutoscrollHideSystemBars(hide: Boolean) = save(Preference.AUTOSCROLL_HIDE_SYSTEM_BARS, hide.toString())
+    /** Saves [Settings.tunerTuningId] */
+    suspend fun setTunerTuningId(tuningId: String) = save(Preference.TUNER_TUNING_ID, tuningId)
+    /** Saves [Settings.tunerMode] */
+    suspend fun setTunerMode(mode: TunerMode) = save(Preference.TUNER_MODE, mode.name)
+    /** Saves [Settings.tunerA4Hz], clamped to [Note.MIN_A4_HZ] to [Note.MAX_A4_HZ] */
+    suspend fun setTunerA4Hz(hz: Double) = save(Preference.TUNER_A4, hz.coerceIn(Note.MIN_A4_HZ, Note.MAX_A4_HZ).toString())
+    /** Saves [Settings.tunerHaptics] */
+    suspend fun setTunerHaptics(enabled: Boolean) = save(Preference.TUNER_HAPTICS, enabled.toString())
+    /** Saves [Settings.customTunings] */
+    suspend fun setCustomTunings(tunings: List<Tuning>) =
+        save(Preference.TUNER_CUSTOM_TUNINGS, Json.encodeToString(tunings.map { it.toStored() }))
+
+    /** Saves [Settings.searchTabTypes]; throws if [types] is empty */
+    suspend fun setSearchTabTypes(types: Set<TabType>) {
+        require(types.isNotEmpty()) { "Search needs at least one tab type" }
+        save(Preference.SEARCH_TAB_TYPES, TabType.entries.filter { it in types }.joinToString(",") { it.name })
+    }
+
+    /** Saves [Settings.chordFollowCalibration] */
+    suspend fun setChordFollowCalibration(calibration: ChordFollowCalibration) =
+        save(Preference.CHORD_FOLLOW_CALIBRATION, Json.encodeToString(calibration))
+
+    /** Saves [Settings.chordSimplifyLevel], clamped to its range */
+    suspend fun setChordSimplifyLevel(level: Int) = dataAccess.upsert(simplifyLevelRow(level))
+    /** Saves [Settings.chordSimplifyCustom] */
+    suspend fun setChordSimplifyCustom(enabled: Boolean) = save(Preference.CHORD_SIMPLIFY_CUSTOM, enabled.toString())
+
+    /** Sets the simplify slider [level] and the changes to it together, so chords never show one without the other */
+    suspend fun setChordSimplify(level: Int, customization: ChordCustomization) = dataAccess.upsertPreferences(
+        listOf(
+            simplifyLevelRow(level),
+            Preference(Preference.CHORD_SIMPLIFY_CUSTOMIZATION, Json.encodeToString(customization)),
+        ),
+    )
+
+    /** The row that saves [level], clamped to 0 to [ChordProfile.ORIGINAL_LEVEL] */
+    private fun simplifyLevelRow(level: Int) = Preference(Preference.CHORD_SIMPLIFY_LEVEL, level.coerceIn(0, ChordProfile.ORIGINAL_LEVEL).toString())
+
+    /** Saves [Settings.importTabFormatsDismissed] */
+    suspend fun setImportTabFormatsDismissed(dismissed: Boolean) = save(Preference.IMPORT_TAB_FORMATS_DISMISSED, dismissed.toString())
+
+    /** Saves [Settings.chordFollowTapTipShown] */
+    suspend fun setChordFollowTapTipShown(shown: Boolean) = save(Preference.CHORD_FOLLOW_TAP_TIP_SHOWN, shown.toString())
+
+    /** Saves [Settings.savedAppleTvs] */
+    suspend fun setSavedAppleTvs(tvs: List<SavedTv>) = save(Preference.SAVED_APPLE_TVS, Json.encodeToString(tvs))
+
+    /** Saves [tuning] as the one its instrument's chords are shown in */
+    suspend fun setChordTuning(tuning: ChordTuning) {
+        val tunings = current().chordTunings + (tuning.instrument to tuning.notes)
+        save(Preference.CHORD_TUNINGS, Json.encodeToString(tunings.mapKeys { it.key.name }))
+    }
+
+    /** Stores [value] under the preference [name] */
+    private suspend fun save(name: String, value: String) = dataAccess.upsert(Preference(name, value))
+}

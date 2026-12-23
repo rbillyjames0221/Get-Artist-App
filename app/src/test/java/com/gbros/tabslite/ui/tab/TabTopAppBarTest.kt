@@ -1,0 +1,57 @@
+package com.gbros.tabslite.ui.tab
+
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import com.gbros.tabslite.ui.theme.AppTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Where the tab screen's top bar opens its menu */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w384dp-h832dp-mdpi")
+class TabTopAppBarTest {
+    /** Shows the top bar */
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun theMenuOpensUnderItsButtonWhenThereIsACastButton() {
+        compose.setContent {
+            AppTheme {
+                TabTopAppBar(
+                    isFavorite = false,
+                    title = "",
+                    shareUrl = "",
+                    allPlaylists = emptyList(),
+                    chordsPinned = false,
+                    onNavigateBack = {},
+                    castButton = { IconButton(onClick = {}) {} },
+                    onReloadClick = {},
+                    onAddToPlaylist = {},
+                    onCreatePlaylist = { _, _ -> },
+                    onPlaylistSelectionChange = {},
+                    onFavoriteButtonClick = {},
+                    onExport = { _, _ -> },
+                    onEditTabClick = {},
+                )
+            }
+        }
+        val button = compose.onNodeWithContentDescription("More")
+        button.performClick()
+
+        val menuItem = compose.onNode(hasText("Reload") and hasClickAction()).fetchSemanticsNode()
+        assertEquals(button.fetchSemanticsNode().rightOnScreen(), menuItem.rightOnScreen(), 8f)
+    }
+
+    /** The x of this node's right edge on the screen, in pixels */
+    private fun SemanticsNode.rightOnScreen() = positionOnScreen.x + size.width
+}

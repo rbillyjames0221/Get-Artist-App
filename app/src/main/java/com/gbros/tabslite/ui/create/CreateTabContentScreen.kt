@@ -1,0 +1,618 @@
+package com.gbros.tabslite.ui.create
+
+import android.content.ContentResolver
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.toFontFamily
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.compose.composable
+import androidx.navigation.toRoute
+import com.gbros.tabslite.LoadingState
+import com.gbros.tabslite.R
+import com.gbros.tabslite.ui.common.readableWidth
+import com.gbros.tabslite.appContainer
+import com.gbros.tabslite.data.tab.editor.EditorMode
+import com.gbros.tabslite.ui.common.Message
+import com.gbros.tabslite.ui.common.stringRes
+import com.gbros.tabslite.ui.common.InfoCard
+import com.gbros.tabslite.ui.common.FeedbackSheet
+import com.gbros.tabslite.ui.common.UserMessageSnackbarHost
+import androidx.compose.material.icons.filled.Feedback
+import com.gbros.tabslite.ui.tab.TabContentBlockView
+import com.gbros.tabslite.ui.tab.rememberTabTextMeasurer
+import com.gbros.tabslite.ui.tab.TabRoute
+import com.gbros.tabslite.utilities.UsageMetrics
+import com.gbros.tabslite.ui.theme.AppTheme
+import com.gbros.tabslite.utilities.KeepScreenOn
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import kotlinx.serialization.Serializable
+
+/** The tab editor's route: writing a new tab or version, suggesting a fix, or changing the user's own tab */
+@Serializable
+data class CreateTabContentRoute(
+    /** The song the tab is for, or null to pick it in the editor */
+    val songId: String? = null,
+    /** The tab whose content a new version starts from, or null */
+    val tabId: String? = null,
+    /** The tab to suggest a fix to (or change in place, with [editOwn]), or null for a new tab or version */
+    val editTabId: String? = null,
+    /** A tab file whose content (and capo, if it names one) fills in the editor, or null */
+    val importUri: String? = null,
+    /** Whether [editTabId] is the user's own private or pending tab, changed in place instead of as a fix */
+    val editOwn: Boolean = false,
+    /** What the song picker searches for to start with, when [songId] is null */
+    val songQuery: String? = null,
+)
+
+/**
+ * Write a new tab, picking its song in the editor. [songQuery] is what the song picker searches for to start
+ * with; [importUri] is a tab file to fill in the editor (and the song picker, with the song it names).
+ */
+fun NavController.navigateToCreateTab(importUri: String? = null, songQuery: String? = null) {
+    navigate(CreateTabContentRoute(importUri = importUri, songQuery = songQuery))
+}
+
+/** Write a new tab for the song with [songId], filled in from the tab file at [importUri] if given */
+fun NavController.navigateToCreateTabContent(songId: String, importUri: String? = null) {
+    navigate(CreateTabContentRoute(songId, importUri = importUri))
+}
+
+/** Write a new version of [songId] starting from the content of [tabId] (or of the file at [importUri]) */
+fun NavController.navigateToPrefilledCreateTabContent(songId: String, tabId: String, importUri: String? = null) {
+    navigate(CreateTabContentRoute(songId, tabId, importUri = importUri))
+}
+
+/** Suggest a fix to the tab with [tabId], filled in from the file at [importUri] if given */
+fun NavController.navigateToSuggestTabFix(songId: String, tabId: String, importUri: String? = null) {
+    navigate(CreateTabContentRoute(songId, editTabId = tabId, importUri = importUri))
+}
+
+/** Change the user's own private or pending tab in place */
+fun NavController.navigateToEditOwnTab(songId: String, tabId: String, importUri: String? = null) {
+    navigate(CreateTabContentRoute(songId, editTabId = tabId, importUri = importUri, editOwn = true))
+}
+
+/** Open the tab that was just created, replacing the editor (which can no longer submit) in the back stack */
+fun NavController.navigateToCreatedTab(tabId: String) {
+    navigate(TabRoute(tabId, source = UsageMetrics.TabSource.CREATED.value)) {
+        popUpTo<CreateTabContentRoute> { inclusive = true }
+    }
+}
+
+/** The most of an imported file that's read: tabs are a few kilobytes, so anything bigger isn't one */
+private const val MAX_IMPORT_BYTES = 1_000_000
+
+/** Reads the tab file at [uri] that the user picked to import, as text; throws IOException if it can't be opened or is too big */
+internal suspend fun readImportedFile(contentResolver: ContentResolver, uri: String): String = withContext(Dispatchers.IO) {
+    val input = contentResolver.openInputStream(Uri.parse(uri)) ?: throw IOException("Couldn't open $uri")
+    val bytes = ByteArrayOutputStream()
+    input.use {
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val read = it.read(buffer)
+            if (read < 0) break
+            bytes.write(buffer, 0, read)
+            if (bytes.size() > MAX_IMPORT_BYTES) throw IOException("The file is too big to be a tab")
+        }
+    }
+    bytes.toString(Charsets.UTF_8.name())
+}
+
+/** Registers the tab editor's destination */
+fun NavGraphBuilder.createTabContentScreen(onNavigateBack: () -> Unit, onNavigateToTabByTabId: (String) -> Unit, onNavigateToAccount: () -> Unit) {
+    composable<CreateTabContentRoute> { navBackStackEntry ->
+        val route = navBackStackEntry.toRoute<CreateTabContentRoute>()
+        val context = LocalContext.current
+        val app = context.appContainer
+        // the application's, so the ViewModel doesn't keep the activity. Read permission for a picked file is the app's.
+        val contentResolver = context.applicationContext.contentResolver
+        val importFile: (suspend () -> String)? = route.importUri?.let { uri -> { readImportedFile(contentResolver, uri) } }
+        val viewModel = viewModel {
+            CreateTabViewModel(
+                route.songId, route.tabId, route.editTabId, app.tabs, app.playlists, app.settings, app.account, app.feedback,
+                importFile = importFile, editOwn = route.editOwn, initialSongQuery = route.songQuery,
+                // keeps the draft if the app's process is stopped while it's in the background
+                savedState = createSavedStateHandle(),
+            )
+        }
+        val state by viewModel.state.collectAsStateWithLifecycle()
+
+        CreateTabContentScreen(
+            state = state,
+            actions = viewModel,
+            navigateBack = onNavigateBack,
+            navigateToTabByTabId = onNavigateToTabByTabId,
+            onSignIn = onNavigateToAccount,
+        )
+    }
+}
+
+/**
+ * One screen for writing a tab: its details as chips along the top, the editor (or a preview of the
+ * tab) filling the rest, and a review sheet with anything still missing before submitting
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun CreateTabContentScreen(
+    state: CreateTabUiState,
+    actions: CreateTabActions,
+    navigateBack: () -> Unit,
+    navigateToTabByTabId: (String) -> Unit,
+    onSignIn: () -> Unit,
+) {
+    val isFix = state.mode == CreateTabMode.SuggestFix
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var showPreview by rememberSaveable { mutableStateOf(false) }
+    var openDetail by rememberSaveable { mutableStateOf<TabDetail?>(null) }
+    var showReview by rememberSaveable { mutableStateOf(false) }
+    var showFeedbackSheet by rememberSaveable { mutableStateOf(false) }
+    KeepScreenOn()
+
+    // leaving would lose what the user changed, so ask first
+    var askToSaveDraft by rememberSaveable { mutableStateOf(false) }
+    var askToDiscardDraft by rememberSaveable { mutableStateOf(false) }
+    val leave = { if (state.hasUnsavedChanges) askToSaveDraft = true else navigateBack() }
+    BackHandler(enabled = state.hasUnsavedChanges) { askToSaveDraft = true }
+    // declared after, so it goes first: Back closes the preview before leaving
+    BackHandler(enabled = showPreview) { showPreview = false }
+    // and the fret pad, as it does the keyboard
+    BackHandler(enabled = state.editor.fretPadOpen, onBack = actions::closeFretPad)
+    val discardAndLeave = {
+        askToSaveDraft = false
+        askToDiscardDraft = false
+        actions.discardDraft()
+        navigateBack()
+    }
+    if (askToSaveDraft) {
+        SaveDraftDialog(
+            onSaveDraft = {
+                askToSaveDraft = false
+                actions.saveDraft()
+            },
+            onDiscard = discardAndLeave,
+            onKeepEditing = { askToSaveDraft = false },
+        )
+    }
+    if (askToDiscardDraft) DiscardDraftDialog(onDiscard = discardAndLeave, onKeepEditing = { askToDiscardDraft = false })
+    var askToLoadLatest by rememberSaveable { mutableStateOf(false) }
+    if (askToLoadLatest) {
+        DiscardDraftDialog(
+            onDiscard = {
+                askToLoadLatest = false
+                actions.loadLatestVersion()
+            },
+            onKeepEditing = { askToLoadLatest = false },
+        )
+    }
+    LaunchedEffect(state.draftSaved) { if (state.draftSaved) navigateBack() }
+
+    var successDialogSuppressed by rememberSaveable { mutableStateOf(false) }
+    // tablature needs a tuning, to name its strings
+    LaunchedEffect(state.askForTuning) {
+        if (state.askForTuning) {
+            keyboardController?.hide()
+            openDetail = TabDetail.Tuning
+        }
+    }
+    val isEditOwn = state.mode == CreateTabMode.EditOwn
+    LaunchedEffect(state.submissionStatus) {
+        if (state.submissionStatus is LoadingState.Success) {
+            showReview = false
+            // the changes show on the tab as soon as it's saved
+            if (isEditOwn) navigateBack()
+        }
+    }
+    if (state.submissionStatus is LoadingState.Success && !successDialogSuppressed && !isEditOwn) {
+        if (isFix) {
+            AlertDialog(
+                onDismissRequest = navigateBack,
+                title = { Text(stringResource(id = R.string.message_fix_submitted_title)) },
+                text = { Text(stringResource(id = R.string.message_fix_submitted_description)) },
+                confirmButton = {
+                    TextButton(onClick = navigateBack) {
+                        Text(stringResource(id = R.string.generic_action_close))
+                    }
+                }
+            )
+        } else {
+            val openNewTab = {
+                successDialogSuppressed = true
+                state.createdTabId?.let(navigateToTabByTabId) ?: navigateBack()
+            }
+            AlertDialog(
+                onDismissRequest = openNewTab,
+                title = { Text(stringResource(id = R.string.message_tab_creation_success_title)) },
+                text = { Text(stringResource(id = if (state.keepPrivate) R.string.message_private_tab_creation_success_description else R.string.message_tab_creation_success_description)) },
+                confirmButton = {
+                    TextButton(onClick = openNewTab) {
+                        Text(stringResource(id = R.string.action_navigate_to_new_tab))
+                    }
+                }
+            )
+        }
+    }
+
+    // saved, so a dismissed error doesn't come back when the screen is rotated
+    var errorDialogSuppressed by rememberSaveable(state.submissionStatus) { mutableStateOf(false) }
+    if (state.submissionStatus is LoadingState.Error && !errorDialogSuppressed) {
+        val errorMessage = (state.submissionStatus as LoadingState.Error)
+        AlertDialog(
+            onDismissRequest = { errorDialogSuppressed = true },
+            title = {
+                Text(
+                    stringResource(
+                        id = when {
+                            state.mode == CreateTabMode.SuggestFix -> R.string.action_suggest_fix
+                            state.mode == CreateTabMode.EditOwn -> R.string.action_edit_own_tab
+                            // it's still on its way, so it hasn't failed
+                            errorMessage.message == Message.SharingQueued -> R.string.title_create_tab
+                            else -> R.string.message_tab_creation_failed_title
+                        }
+                    )
+                )
+            },
+            text = { Text(stringResource(id = errorMessage.message.stringRes()).format(errorMessage.errorDetails)) },
+            confirmButton = {
+                TextButton(onClick = { errorDialogSuppressed = true }) {
+                    Text(stringResource(id = R.string.generic_action_close))
+                }
+            }
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            // a side navigation bar or a cutout, when the phone is held sideways
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+            .imePadding()
+    ) {
+        val modeTitle = stringResource(
+            id = when (state.mode) {
+                CreateTabMode.NewTab -> R.string.title_create_tab
+                CreateTabMode.NewVersion -> R.string.title_new_version
+                CreateTabMode.SuggestFix -> R.string.action_suggest_fix
+                CreateTabMode.EditOwn -> R.string.action_edit_own_tab
+            }
+        )
+        TopAppBar(
+            title = {
+                Column {
+                    Text(text = state.songName.ifEmpty { modeTitle }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (state.songName.isNotEmpty()) {
+                        Text(
+                            text = "${state.artistName} · $modeTitle",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            navigationIcon = {
+                IconButton(onClick = leave) {
+                    Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(id = R.string.generic_action_back))
+                }
+            },
+            actions = {
+                IconButton(onClick = {
+                    keyboardController?.hide()
+                    showFeedbackSheet = true
+                }) {
+                    Icon(Icons.Default.Feedback, contentDescription = stringResource(id = R.string.menu_action_send_feedback))
+                }
+                IconButton(onClick = {
+                    keyboardController?.hide()
+                    if (!showPreview) actions.closeFretPad()
+                    showPreview = !showPreview
+                }) {
+                    if (showPreview) {
+                        Icon(Icons.Default.Edit, contentDescription = stringResource(id = R.string.action_edit_tab_content))
+                    } else {
+                        Icon(Icons.Default.Visibility, contentDescription = stringResource(id = R.string.generic_action_preview))
+                    }
+                }
+            }
+        )
+
+        if (state.hasPendingFix) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                InfoCard(stringResource(id = R.string.message_pending_fix))
+            }
+        }
+
+        if (state.tabChangedSinceDraft) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                InfoCard(stringResource(id = R.string.message_tab_changed_since_draft)) {
+                    TextButton(onClick = { askToLoadLatest = true }) {
+                        Text(stringResource(id = R.string.action_load_latest_version))
+                    }
+                }
+            }
+        }
+
+        // a tab that changed says it's a draft too, and there's little room for both
+        if (state.isSavedDraft && !state.tabChangedSinceDraft) {
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                InfoCard(stringResource(id = R.string.message_saved_draft)) {
+                    TextButton(onClick = { askToDiscardDraft = true }) {
+                        Text(stringResource(id = R.string.action_discard_tab_changes))
+                    }
+                }
+            }
+        }
+
+        TabDetailChips(
+            isFix = isFix,
+            difficulty = state.difficulty,
+            tuning = state.tuning,
+            capo = state.capo,
+            hasDescription = state.versionDescription.isNotBlank(),
+            hasSummary = state.summary.isNotBlank(),
+            editorMode = state.editorMode,
+            onOpen = { keyboardController?.hide(); openDetail = it },
+            onEditorModeChange = actions::editorModeUpdated,
+            songName = if (state.canChangeSong) state.songName else null,
+            kind = if (state.canChangeType) state.kind else null,
+            hasTuning = state.tunings.isNotEmpty(),
+        )
+        HorizontalDivider()
+
+        Box(modifier = Modifier.weight(1f)) {
+            if (showPreview) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp)
+                ) {
+                    val textMeasurer = rememberTabTextMeasurer()
+                    state.preview.forEach { block ->
+                        TabContentBlockView(
+                            block = block,
+                            fontSizeSp = 14f,
+                            fontStyle = state.fontStyle,
+                            textMeasurer = textMeasurer,
+                            onChordClick = {}
+                        )
+                    }
+                }
+            } else if (state.editorMode == EditorMode.Visual) {
+                DocumentEditor(
+                    state = state.editor,
+                    actions = actions,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                MarkupEditor(
+                    content = state.content,
+                    selection = TextSelection(state.selectionStart, state.selectionEnd),
+                    revision = state.contentRevision,
+                    actions = actions,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // the keyboard and the fret pad need the room while writing; the review button comes back once they close
+        if (!WindowInsets.isImeVisible && !state.editor.fretPadOpen) {
+            Button(
+                onClick = { showReview = true },
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .readableWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(stringResource(id = if (isEditOwn) R.string.action_review_and_save else R.string.action_review_and_submit))
+            }
+        }
+    }
+
+    if (openDetail == TabDetail.Song) {
+        SongPickerSheet(state = state, actions = actions, onDismiss = { openDetail = null })
+    } else openDetail?.let { detail ->
+        TabDetailSheet(
+            detail = detail,
+            kind = state.kind,
+            difficulty = state.difficulty,
+            tuning = state.tuning,
+            tunings = state.tunings,
+            capo = state.capo,
+            versionDescription = state.versionDescription,
+            summary = state.summary,
+            detailsRevision = state.detailsRevision,
+            actions = actions,
+            onDismiss = {
+                if (detail == TabDetail.Tuning) actions.tuningSheetClosed()
+                openDetail = null
+            },
+        )
+    }
+
+    if (showReview) {
+        ReviewTabSheet(
+            state = state,
+            versionDescription = state.versionDescription,
+            onFixProblem = { problem ->
+                showReview = false
+                showPreview = false
+                openDetail = problem.detail()
+            },
+            onSubmit = actions::submitTab,
+            onRetrySong = actions::retrySongDetails,
+            onSignIn = { showReview = false; onSignIn() },
+            onDismiss = { showReview = false },
+            onKeepPrivateChange = actions::keepPrivateUpdated,
+        )
+    }
+
+    if (showFeedbackSheet) {
+        FeedbackSheet(
+            title = stringResource(R.string.feedback_title),
+            defaultEmail = state.accountEmail,
+            isPro = state.isPlus,
+            onSend = { message, email, screenshot ->
+                showFeedbackSheet = false
+                actions.sendFeedback(message, email, screenshot)
+            },
+            onDismiss = { showFeedbackSheet = false }
+        )
+    }
+
+    UserMessageSnackbarHost(message = state.userMessage, onMessageShown = actions::onUserMessageShown, onAction = actions::onUserMessageAction)
+}
+
+/** Asks before throwing away the draft the user saved earlier */
+@Composable
+private fun DiscardDraftDialog(onDiscard: () -> Unit, onKeepEditing: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeepEditing,
+        title = { Text(stringResource(id = R.string.title_discard_tab_changes)) },
+        text = { Text(stringResource(id = R.string.message_discard_tab_changes)) },
+        confirmButton = {
+            TextButton(onClick = onDiscard) {
+                Text(stringResource(id = R.string.action_discard_tab_changes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onKeepEditing) {
+                Text(stringResource(id = R.string.action_keep_editing))
+            }
+        },
+    )
+}
+
+/** Asks before leaving the screen would lose what the user changed, offering to save it as a draft */
+@Composable
+private fun SaveDraftDialog(onSaveDraft: () -> Unit, onDiscard: () -> Unit, onKeepEditing: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeepEditing,
+        title = { Text(stringResource(id = R.string.title_save_tab_draft)) },
+        text = { Text(stringResource(id = R.string.message_save_tab_draft)) },
+        confirmButton = {
+            TextButton(onClick = onSaveDraft) {
+                Text(stringResource(id = R.string.action_save_tab_draft))
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onKeepEditing) {
+                    Text(stringResource(id = R.string.action_keep_editing))
+                }
+                TextButton(onClick = onDiscard) {
+                    Text(stringResource(id = R.string.action_discard_tab_changes))
+                }
+            }
+        },
+    )
+}
+
+/** Preview of [SaveDraftDialog] */
+@Preview
+@Composable
+private fun SaveDraftDialogPreview() {
+    AppTheme {
+        SaveDraftDialog(onSaveDraft = {}, onDiscard = {}, onKeepEditing = {})
+    }
+}
+
+/** Editing the tab's raw markup, with a field for inserting chords at the cursor */
+@Composable
+private fun MarkupEditor(content: String, selection: TextSelection, revision: Int, actions: CreateTabActions, modifier: Modifier = Modifier) {
+    var chordToInsert by remember { mutableStateOf("") }
+    // kept here so typing shows at once; taken from the state again when the ViewModel changes the content itself
+    var value by remember(revision) { mutableStateOf(TextFieldValue(content, TextRange(selection.start, selection.end))) }
+    val monoFont = remember { Font(R.font.roboto_mono_regular).toFontFamily() }
+    Column(modifier = modifier) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {
+                value = it
+                actions.contentUpdated(it.text, it.selection.start, it.selection.end)
+            },
+            // so tablature lines up, as it does in the visual editor
+            textStyle = LocalTextStyle.current.copy(fontFamily = monoFont),
+            label = { Text(stringResource(id = R.string.label_create_tab_content)) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        )
+        Row(modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = chordToInsert,
+                onValueChange = { chordToInsert = it },
+                label = { Text(stringResource(id = R.string.label_create_tab_chord)) },
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
+            )
+            TextButton(onClick = {
+                actions.insertChord(chordToInsert)
+                chordToInsert = ""
+            }) {
+                Text(stringResource(id = R.string.action_insert_chord))
+            }
+        }
+    }
+}

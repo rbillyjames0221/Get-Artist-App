@@ -1,0 +1,78 @@
+package com.gbros.tabslite.data
+
+/** The backend functions for linking Pro purchases, deleting the account and signing in on a TV */
+interface AccountFunctions {
+    /** Thrown when the backend refuses a call; [code] is its error code, such as [ALREADY_EXISTS] */
+    class FunctionException(val code: String, message: String?, cause: Throwable? = null) : Exception(message, cause) {
+        companion object {
+            /** `linkPlayPurchase`/`linkAppStorePurchase`: the purchase is already linked to another account */
+            const val ALREADY_EXISTS = "ALREADY_EXISTS"
+
+            /** `linkPlayPurchase`/`linkAppStorePurchase`: the purchase was made from another account */
+            const val PERMISSION_DENIED = "PERMISSION_DENIED"
+
+            /** `approveTvSignIn`: no TV is waiting with this code (it's wrong, expired or already used) */
+            const val NOT_FOUND = "NOT_FOUND"
+            /** `approveTvSignIn`: the code isn't 8 letters */
+            const val INVALID_ARGUMENT = "INVALID_ARGUMENT"
+
+            /** `approveTvSignIn`: the code was approved already */
+            const val FAILED_PRECONDITION = "FAILED_PRECONDITION"
+        }
+    }
+
+    /**
+     * Asks the backend to verify a Play purchase and grant Pro to the signed-in account (`linkPlayPurchase`)
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun linkPlayPurchase(purchaseToken: String, productId: String)
+
+    /**
+     * Asks the backend to verify an App Store purchase ([signedTransaction], as StoreKit signed it) and grant Pro
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun linkAppStorePurchase(signedTransaction: String) {
+        throw UnsupportedOperationException("App Store purchases can't be linked on this platform")
+    }
+
+    /**
+     * Asks the backend to permanently delete the signed-in account (`deleteAccount`)
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun deleteAccount()
+
+    /**
+     * Starts signing in on this TV with a code (`startTvSignIn`), while nobody is signed in
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun startTvSignIn(): TvSignInCode = throw UnsupportedOperationException("Only a TV signs in with a code")
+
+    /**
+     * Asks whether the code shown on this TV has been approved (`pollTvSignIn`)
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun pollTvSignIn(secret: String): TvSignInPoll = throw UnsupportedOperationException("Only a TV signs in with a code")
+
+    /**
+     * Signs the TV that shows [userCode] in to the signed-in account (`approveTvSignIn`)
+     * @throws FunctionException if the backend refused it
+     */
+    suspend fun approveTvSignIn(userCode: String): Unit = throw UnsupportedOperationException("TVs are approved on the website on this platform")
+}
+
+/** [secret] is never shown, put in a link or logged. */
+data class TvSignInCode(val secret: String, val userCode: String, val expiresInSeconds: Long, val pollIntervalSeconds: Long) {
+    override fun toString() = "TvSignInCode(expiresInSeconds=$expiresInSeconds)"  // without the code and the secret
+}
+
+/** Whether a TV's code has been approved, from [AccountFunctions.pollTvSignIn] */
+sealed interface TvSignInPoll {
+    /** Not approved yet */
+    data object Pending : TvSignInPoll
+
+    /** The code ran out or was used; the TV needs another */
+    data object Expired : TvSignInPoll
+
+    /** [token] signs the TV in; the backend gives it out only once */
+    class Approved(val token: String) : TvSignInPoll
+}

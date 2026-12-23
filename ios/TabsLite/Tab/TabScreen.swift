@@ -1,0 +1,652 @@
+import AVFAudio
+import SharedStubs
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A tab (`TabScreen.kt`), shared by `Route.tab` and `Route.playlistEntry`: its details, transposing and
+/// simplifying, the content with tappable chords, pinch to zoom, autoscroll, and the playlist's previous and
+/// next songs. The screen stays on while it's open.
+struct TabScreen: View {
+    let viewModel: any TabViewModeling
+    /// Joining a private tab opened from an invite link, or nil if it wasn't opened from one
+    var join: (any JoinViewModeling)? = nil
+    /// Makes the share sheet's ViewModel for a private tab, by its ID
+    var makeSharing: ((String) -> any TabSharingViewModeling)? = nil
+    @Environment(Router.self) private var router
+    /// The join sheet, open at first when the tab was opened from an invite link
+    @State private var showingJoin = true
+    @State private var showingShare = false
+    @State private var autoscroll = AutoscrollDriver()
+    @State private var followChords = FollowChordsScroller()
+    /// Keeps the tab in step with the TV's while casting
+    @State private var castSync = CastScrollSyncer()
+    /// Whether the remote shows all its controls, rather than just its bar: pulled up when casting starts, and when
+    /// the tab was opened from the cast bar
+    @State private var remoteExpanded = false
+    @State private var showingSimplify = false
+    @State private var showingAddToPlaylist = false
+    @State private var showingNote = false
+    @State private var showingFeedback = false
+    @State private var exporting = false
+    /// What the exporter is saving the tab as. Kept apart from `exporting`, which SwiftUI clears before it reports the file.
+    @State private var exportFormat = TabFileFormat.pdf
+    /// The space for the tab, under the bars too, which says whether the pinned chords go down the side
+    @State private var space = CGSize.zero
+    @FocusState private var focused: Bool
+    /// Whether the user tapped or scrolled the tab while it autoscrolls, which shows the faded button and the hidden
+    /// bars for a moment
+    @State private var controlsRevealed = false
+    @State private var hidingControls: Task<Void, Never>?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
+    /// Whether this screen is the one showing, so only it takes the Tab menu's keyboard shortcuts
+    @State private var showing = false
+    /// The pinch in progress, reset when it ends or is cancelled
+    @GestureState private var pinch = PinchZoom()
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var state: TabUiState { viewModel.state }
+
+    // split into parts so the Swift compiler type-checks it in reasonable time
+    var body: some View {
+        keyboardHandling(sheets(lifecycle(screen)))
+    }
+
+    private var screen: some View {
+        Group {
+            if let tab = state.tab {
+                content(tab)
+            } else if let error = L.error(state.loadingState) {
+                ContentUnavailableView {
+                    Label(L.s("error"), systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(error)
+                } actions: {
+                    // a private tab opened from an invite can't be read until the user joins it
+                    if case .error(.messageTabJoinToOpen, _) = state.loadingState, join != nil {
+                        Button(L.s("action_join_shared")) { showingJoin = true }
+                            .buttonStyle(.tintProminent)
+                    }
+                    Button(L.s("generic_action_reload")) { viewModel.onReload() }
+                }
+            } else {
+                ProgressView()
+            }
+        }
+        // while casting it names the song on the TV, which somebody may have picked there
+        .navigationTitle(state.castRemote == nil ? "" : state.castTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { toolbarItems }
+        .toolbar(barsHidden ? .hidden : .automatic, for: .navigationBar)
+        // the tab bar would cover the music, as in the editor; beside a list it's how the user gets around
+        .toolbar(barsHidden || !router.isSplit ? .hidden : .automatic, for: .tabBar)
+        .statusBarHidden(barsHidden)
+        .focusedSceneValue(\.tabCommands, showing && state.tab != nil ? keyboardCommands : nil)
+    }
+
+    private func lifecycle(_ view: some View) -> some View {
+        view
+        .onAppear {
+            showing = true
+            autoscroll.onUserTouch = { revealControls() }
+            viewModel.onScreenShown()
+            if router.openRemote {
+                router.openRemote = false
+                remoteExpanded = true
+            }
+            syncWithTv()
+            if let chord = LaunchArguments.current.openChord { viewModel.onChordClick(chord: chord) }
+            if LaunchArguments.current.sheet == .simplify { showingSimplify = true }
+            if LaunchArguments.current.sheet == .remote { remoteExpanded = true }
+            if LaunchArguments.current.sheet == .shareTab && state.sharesPrivateTab { showingShare = true }
+        }
+        .onDisappear {
+            showing = false
+            pause()
+            castSync.stop()
+        }
+        .onChange(of: state.castRemote?.isConnecting == true) { _, connecting in if connecting { remoteExpanded = true } }
+        .onChange(of: state.castRemote) { _, _ in syncWithTv() }
+        .onChange(of: state.tab?.tabId) { _, _ in syncWithTv() }
+        .keepsScreenOn()
+        // in the background, pause as Android does on ON_STOP; timed autoscroll stays paused on coming back
+        .onChange(of: scenePhase) { old, phase in
+            guard showing else { return }
+            if phase == .background {
+                pause()
+            } else if phase == .active {
+                // from the background, or from behind the app switcher on the way there
+                viewModel.onScreenShown()
+            }
+            if phase == .active, old == .background {
+                // the microphone may have been allowed in Settings meanwhile
+                listenIfAllowed()
+            }
+        }
+        .onChange(of: state.autoscroll.paused, initial: true) { _, _ in
+            updateAutoscroll()
+            hidingControls?.cancel()
+            controlsRevealed = false
+        }
+        // switching to following chords stops timed scrolling, and refusing the microphone falls back to timed
+        // scrolling while still playing
+        .onChange(of: state.autoscroll.mode) { _, _ in updateAutoscroll() }
+        .onChange(of: state.autoscroll.delayMs) { _, delayMs in
+            autoscroll.pointsPerSecond = Autoscroll.pointsPerSecond(delayMs: delayMs)
+        }
+        .onChange(of: state.wantsMicrophone) { _, wants in
+            if wants { requestMicrophone() } else { viewModel.stopListening() }
+        }
+        // listening restarts when the chords change (e.g. transposing), as ChordFollowMicrophone.kt does
+        .onChange(of: state.chordSequence) { _, _ in listenIfAllowed() }
+    }
+
+    private func sheets(_ view: some View) -> some View {
+        view
+        .sheet(isPresented: Binding(get: { state.chordDetails != nil }, set: { if !$0 { viewModel.onChordDetailsDismiss() } })) {
+            if let details = state.chordDetails {
+                ChordSheet(details: details, chords: state.chords, landscape: landscape, viewModel: viewModel) {
+                    viewModel.onChordDetailsDismiss()
+                    router.push(.account)
+                }
+            }
+        }
+        .sheet(isPresented: $showingSimplify) {
+            SimplifyChordsSheet(simplify: state.chords.simplify, viewModel: viewModel) {
+                showingSimplify = false
+                router.push(.account)
+            }
+        }
+        .sheet(isPresented: $showingAddToPlaylist) {
+            AddToPlaylistSheet(
+                playlists: state.addToPlaylist.playlists,
+                selected: state.addToPlaylist.selected,
+                onSelect: { viewModel.onAddPlaylistDialogPlaylistSelected(selection: $0) },
+                onCreate: { viewModel.onCreatePlaylist(title: $0, description: $1) },
+                onAdd: { viewModel.onAddToPlaylist() }
+            )
+        }
+        .sheet(isPresented: $showingNote) {
+            NoteSheet(initial: state.myNote ?? "") { viewModel.onSaveNote(text: $0) }
+        }
+        .sheet(isPresented: $showingFeedback) {
+            FeedbackSheet(title: L.s(state.castRemote != nil ? "feedback_title_cast" : "feedback_title_tab")) { viewModel.sendFeedback(message: $0, email: $1) }
+        }
+        .sheet(isPresented: $showingShare) {
+            if let tab = state.tab, let makeSharing {
+                WithViewModel(make: { makeSharing(tab.tabId) }) { sharing in
+                    TabShareSheet(
+                        viewModel: sharing,
+                        onGetPro: {
+                            showingShare = false
+                            router.push(.account)
+                        },
+                        onLeft: {
+                            showingShare = false
+                            viewModel.onReload()
+                        }
+                    )
+                }
+            }
+        }
+        .joinWithInvite(join, isPresented: $showingJoin) { viewModel.onReload() }
+        .fileExporter(
+            isPresented: $exporting,
+            document: ExportPlaceholderDocument(),
+            contentType: exportFormat == .pdf ? .pdf : .plainText,
+            defaultFilename: exportFilename
+        ) { result in
+            if case .success(let url) = result { viewModel.onExport(format: exportFormat, exportFile: url) }
+        }
+    }
+
+    private func keyboardHandling(_ view: some View) -> some View {
+        view
+        .userMessage(state.userMessage, onShown: viewModel.onUserMessageShown) { viewModel.onUserMessageAction(action: $0) }
+        .focusable(state.pageTurnerMode != .off)
+        .focused($focused)
+        .focusEffectDisabled()
+        .onKeyPress(keys: [.downArrow, .rightArrow, .pageDown, .space]) { pageTurner(forward: true, press: $0) }
+        .onKeyPress(keys: [.upArrow, .leftArrow, .pageUp]) { pageTurner(forward: false, press: $0) }
+        // the page turner mode is loaded after the screen appears, and can change in settings
+        .onChange(of: state.pageTurnerMode, initial: true) { _, mode in focused = mode != .off }
+    }
+
+    /// Scrolls the tab along with the TV's while it shows this tab, and the TV with it
+    private func syncWithTv() {
+        castSync.driver = autoscroll
+        castSync.onScrolledTo = { [viewModel] in viewModel.onCastScrolledTo(position: $0, percent: $1) }
+        castSync.update(remote: showing ? state.castRemote : nil, tabId: state.tab?.tabId)
+    }
+
+    /// Whether the autoscroll button and the bars are kept shown while the tab autoscrolls. Always for someone who
+    /// can't tap the tab to bring them back.
+    private var controlsShown: Bool { controlsRevealed || voiceOverEnabled || switchControlEnabled }
+    private var barsHidden: Bool { state.autoscroll.systemBarsHidden && !controlsShown }
+
+    /// Shows the autoscroll button and the bars for a few seconds, if the tab is autoscrolling: with the bars hidden
+    /// and the button faded out, it's the only way to stop
+    private func revealControls() {
+        guard !state.autoscroll.paused else { return }
+        withAnimation { controlsRevealed = true }
+        hidingControls?.cancel()
+        hidingControls = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            withAnimation { controlsRevealed = false }
+        }
+    }
+
+    /// Portrait and landscape each remember whether the chords are pinned
+    private var landscape: Bool { TabPageLayout.isLandscape(width: space.width, height: space.height) }
+    private var chordsPinned: Bool { state.chords.isPinned(landscape: landscape) && state.hasChords }
+    private var chordsInRail: Bool { chordsPinned && TabPageLayout.chordsInRail(width: space.width, height: space.height) }
+
+    private func content(_ tab: Tab) -> some View {
+        ScrollViewReader { proxy in
+            scrollingContent(tab)
+                // keep the chord being played in view while following chords
+                .onChange(of: state.wantsMicrophone, initial: true) { _, following in
+                    if following {
+                        followChords.start(driver: autoscroll, sequence: state.chordSequence) { viewModel.onFollowPositionSet(eventIndex: $0) }
+                        followChords.reportLastVisible(driver: autoscroll, sequence: state.chordSequence) {
+                            viewModel.onFollowVisibleRangeChanged(lastVisibleEventIndex: $0)
+                        }
+                    }
+                }
+                .onChange(of: state.currentChord) { _, chord in
+                    guard state.wantsMicrophone, let chord else { return }
+                    followChords.follow(
+                        chord,
+                        blocks: state.content,
+                        sequence: state.chordSequence,
+                        driver: autoscroll,
+                        proxy: proxy
+                    ) { viewModel.onFollowPositionSet(eventIndex: $0) }
+                    followChords.reportLastVisible(driver: autoscroll, sequence: state.chordSequence) {
+                        viewModel.onFollowVisibleRangeChanged(lastVisibleEventIndex: $0)
+                    }
+                }
+        }
+        .background { SpaceReader(space: $space) }
+        .barsStayOpaque(chordsInRail)
+    }
+
+    private func scrollingContent(_ tab: Tab) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                TabHeader(
+                    state: state,
+                    tab: tab,
+                    viewModel: viewModel,
+                    onArtist: { router.push(.artistSongs(artistId: tab.artistId)) },
+                    onVersion: { router.swapToTab(tabId: $0.tabId) },
+                    onSignIn: { router.push(.account) },
+                    onEditNote: { showingNote = true }
+                )
+                if state.sharesPrivateTab && tab.isSharedWithOthers {
+                    // how many people a private tab is shared with, besides its author (TabStatusRow.kt)
+                    Button { showingShare = true } label: {
+                        Label(L.plural("label_shared_with_count", tab.readers.count - 1), systemImage: "person.2.fill")
+                            .font(.footnote.weight(.medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.small)
+                    .disabled(makeSharing == nil)
+                }
+                if state.hasChords {
+                    TransposeBar(state: state, viewModel: viewModel) { viewModel.onSimplifyOpened(); showingSimplify = true }
+                }
+                Divider()
+                TabContentView(
+                    blocks: state.content,
+                    fontSize: state.fontSizeSp,
+                    fontStyle: state.fontStyle,
+                    notation: state.chords.chordNotation,
+                    onChordClick: { viewModel.onChordClick(chord: $0) },
+                    onBlockFrames: { [followChords, castSync] in
+                        followChords.blockFrames = $0
+                        castSync.blockFrames = $0
+                    }
+                )
+                Spacer(minLength: 96)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            // the scroll view's content coordinates, where the blocks report their frames
+            .coordinateSpace(.named(TabContentView.coordinateSpace))
+            .background(ScrollViewFinder { autoscroll.scrollView = $0 })
+        }
+        .simultaneousGesture(
+            MagnifyGesture()
+                .updating($pinch) { value, pinch, _ in
+                    viewModel.onZoom(zoomFactor: pinch.factor(magnification: Double(value.magnification)))
+                }
+                .onEnded { _ in viewModel.onZoomFinished() }
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if chordsPinned && !chordsInRail {
+                PinnedChordsStrip(chords: state.chords) { viewModel.onChordClick(chord: $0) }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            // while casting, the remote's play button runs the TV's autoscroll, which this tab follows; while
+            // calibrating, the calibration panel takes its place
+            if state.castRemote == nil && state.calibration == nil { autoscrollControls }
+        }
+        .overlay(alignment: .bottom) {
+            if let calibration = state.calibration {
+                ChordCalibrationPanel(
+                    state: calibration,
+                    notation: state.chords.chordNotation,
+                    onNext: { viewModel.onCalibrationNext() },
+                    onDone: { viewModel.onCalibrationDone() },
+                    onCancel: { viewModel.onCalibrationCancel() }
+                )
+                .padding()
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: state.calibration == nil)
+        // in landscape they'd take height from the tab, so they go down the side. After the autoscroll button, which
+        // then sits beside them rather than over the last chord.
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if chordsInRail {
+                ChordRail(chords: state.chords, space: space) {
+                    viewModel.onChordClick(chord: $0)
+                } onColumnsChange: {
+                    viewModel.onPinnedChordColumnsChange(columns: $0)
+                } onUnpin: {
+                    viewModel.onChordsPinnedToggled(pinChords: false, landscape: landscape)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if state.castRemote != nil {
+                // the remote's bar covers this much; its playlist buttons replace the bar here
+                Color.clear.frame(height: TabRemotePanel.barHeight)
+            } else if let playlist = state.playlist {
+                PlaylistNavigationBar(playlist: playlist) { router.openPlaylistEntry(entryId: $0) }
+            }
+        }
+        .overlay {
+            if let remote = state.castRemote {
+                TabRemotePanel(state: state, remote: remote, viewModel: viewModel, onPlaylistEntry: { router.openPlaylistEntry(entryId: $0) }, expanded: $remoteExpanded)
+            }
+        }
+    }
+
+    /// The autoscroll button and its speed slider
+    private var autoscrollControls: some View {
+        AutoscrollControls(
+            autoscroll: state.autoscroll,
+            revealed: controlsShown,
+            onToggle: { viewModel.onAutoscrollButtonClick() },
+            onSpeedChange: { viewModel.onAutoscrollSliderValueChange(newValue: $0) },
+            onSpeedChangeFinished: { viewModel.onAutoscrollSliderValueChangeFinished() }
+        )
+        .padding()
+    }
+
+    @ToolbarContentBuilder private var toolbarItems: some ToolbarContent {
+        if let tab = state.tab {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if state.castAvailable { CastButton(isCasting: state.castRemote != nil) }
+                if let remote = state.castRemoteOnOtherTab {
+                    tvTabShareButton(remote)
+                } else {
+                    ownTabButtons(tab)
+                }
+            }
+        }
+    }
+
+    /// Shares the tab the TV shows when it isn't this screen's, which the other buttons act on
+    @ViewBuilder private func tvTabShareButton(_ remote: TabRemoteUiState) -> some View {
+        if let tabId = remote.shownTabId, let url = URL(string: TabLink.link(tabId: tabId)) {
+            ShareLink(item: url, subject: Text(remote.title ?? "")) {
+                Label(L.s("generic_action_share"), systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+
+    @ViewBuilder private func ownTabButtons(_ tab: Tab) -> some View {
+        // while casting they're in the menu, to leave room for the title, which names the song on the TV
+        let inMenu = state.castRemote != nil
+        if !inMenu {
+            Button { viewModel.onFavoriteButtonClick() } label: {
+                Image(systemName: state.isFavorite ? "heart.fill" : "heart")
+            }
+            .accessibilityLabel(L.s("tab_favorite_button_accessibility_text"))
+            .accessibilityAddTraits(state.isFavorite ? .isSelected : [])
+
+            Button { showingAddToPlaylist = true } label: {
+                Image(systemName: "text.badge.plus")
+            }
+            .accessibilityLabel(L.s("title_add_to_playlist_dialog"))
+        }
+
+        Menu {
+            if inMenu {
+                Button { viewModel.onFavoriteButtonClick() } label: {
+                    Label(
+                        L.s(state.isFavorite ? "action_remove_from_favorites" : "action_add_to_favorites"),
+                        systemImage: state.isFavorite ? "heart.fill" : "heart"
+                    )
+                }
+                Button { showingAddToPlaylist = true } label: {
+                    Label(L.s("title_add_to_playlist_dialog"), systemImage: "text.badge.plus")
+                }
+            }
+            if state.sharesPrivateTab && makeSharing != nil {
+                // a private tab is shared with people rather than with its link
+                // (inviting them needs Pro, so an edition without it only shows who already has access)
+                if state.chords.proAvailable || tab.isSharedWithOthers {
+                    Button { showingShare = true } label: {
+                        Label(L.s("generic_action_share"), systemImage: "person.badge.plus")
+                    }
+                }
+            } else {
+                ShareLink(item: URL(string: TabLink.link(tabId: tab.tabId))!, subject: Text(tab.title)) {
+                    Label(L.s("generic_action_share"), systemImage: "square.and.arrow.up")
+                }
+            }
+            Menu {
+                Button { export(as: .pdf) } label: { Label(L.s("generic_action_export_to_pdf"), systemImage: "doc.richtext") }
+                Button { export(as: .chordPro) } label: { Label(L.s("action_export_chordpro"), systemImage: "doc.plaintext") }
+                Button { export(as: .ultimateGuitar) } label: { Label(L.s("action_export_ultimate_guitar"), systemImage: "doc.plaintext") }
+                Button { export(as: .plainText) } label: { Label(L.s("action_export_plain_text"), systemImage: "doc.text") }
+            } label: {
+                Label(L.s("label_export"), systemImage: "square.and.arrow.up.on.square")
+            }
+            Menu {
+                if state.canEditOwn {
+                    // the user's own private or pending tab is changed in place (`navigateToEditOwnTab`)
+                    Button {
+                        router.push(.createTabContent(songId: tab.songId, tabId: nil, editTabId: tab.tabId, importUri: nil, editOwn: true))
+                    } label: {
+                        Label(L.s("action_edit_own_tab"), systemImage: "square.and.pencil")
+                    }
+                } else {
+                    Button {
+                        router.push(.createTabContent(songId: tab.songId, tabId: nil, editTabId: tab.tabId, importUri: nil))
+                    } label: {
+                        Label(L.s("action_suggest_fix"), systemImage: "pencil")
+                    }
+                }
+                Button {
+                    router.push(.createTabContent(songId: tab.songId, tabId: tab.tabId, editTabId: nil, importUri: nil))
+                } label: {
+                    Label(L.s("action_add_new_version"), systemImage: "plus.square.on.square")
+                }
+            } label: {
+                Label(L.s("action_edit_tab"), systemImage: "square.and.pencil")
+            }
+            Divider()
+            ChordSettingsMenu(chords: state.chords, landscape: landscape, viewModel: viewModel, from: .menu) { router.push(.account) }
+            // only a tab with chords to follow can be followed; Android hides the switch otherwise
+            if state.autoscroll.canFollowChords {
+                Picker(selection: Binding(get: { state.autoscroll.mode }, set: { viewModel.onAutoscrollModeChange(mode: $0) })) {
+                    ForEach(AutoscrollMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    Label(L.s("autoscroll_mode_selection_title"), systemImage: "arrow.down.to.line")
+                }
+                .pickerStyle(.menu)
+            }
+            Divider()
+            Button { viewModel.onReload() } label: { Label(L.s("generic_action_reload"), systemImage: "arrow.clockwise") }
+            Button {
+                showingFeedback = true
+            } label: { Label(L.s("tab_action_report_problem"), systemImage: "exclamationmark.bubble") }
+        } label: {
+            Label(L.s("generic_action_more"), systemImage: "ellipsis.circle")
+        }
+    }
+
+    private func export(as format: TabFileFormat) {
+        exportFormat = format
+        exporting = true
+    }
+
+    private var exportFilename: String {
+        let name = state.tab.map { "\($0.songName) - \($0.artistName)" } ?? "tab"
+        return name + "." + exportFormat.fileExtension
+    }
+
+    private func updateAutoscroll() {
+        let paused = state.autoscroll.paused
+        autoscroll.pointsPerSecond = Autoscroll.pointsPerSecond(delayMs: state.autoscroll.delayMs)
+        // following chords moves the tab to the chord being played instead of at a set speed
+        if !paused && state.autoscroll.mode == .timed {
+            autoscroll.start()
+        } else {
+            autoscroll.stop()
+        }
+    }
+
+    /// The screen is hidden (closed, or the app is in the background): stop scrolling and listening
+    private func pause() {
+        autoscroll.stop()
+        viewModel.stopListening()
+        viewModel.onScreenHidden()
+    }
+
+    /// Listen for chords if the tab is following them and the microphone is allowed
+    private func listenIfAllowed() {
+        if state.wantsMicrophone, AVAudioApplication.shared.recordPermission == .granted { viewModel.startListening() }
+    }
+
+    private func requestMicrophone() {
+        AVAudioApplication.requestRecordPermission { granted in
+            DispatchQueue.main.async {
+                viewModel.onMicrophonePermissionResult(granted: granted)
+                // the user may have paused, or left the screen, while the permission was asked for
+                if granted && showing && viewModel.state.wantsMicrophone { viewModel.startListening() }
+            }
+        }
+    }
+
+    /// The Tab menu's keyboard shortcuts (`AppCommands`). Moving through the playlist from the keyboard goes with
+    /// the page turner as a Tabs Lite Pro feature; the buttons on screen are for everyone.
+    private var keyboardCommands: TabCommands {
+        let playlist = state.chords.isPlus ? state.playlist : nil
+        return TabCommands(
+            id: TabCommands.ID(
+                viewModel: ObjectIdentifier(viewModel),
+                canTranspose: state.hasChords,
+                nextEntryId: playlist?.nextEntryId,
+                previousEntryId: playlist?.previousEntryId
+            ),
+            biggerText: { viewModel.onZoom(zoomFactor: 1.1); viewModel.onZoomFinished() },
+            smallerText: { viewModel.onZoom(zoomFactor: 1 / 1.1); viewModel.onZoomFinished() },
+            transposeUp: state.hasChords ? { viewModel.onTransposeUpClick() } : nil,
+            transposeDown: state.hasChords ? { viewModel.onTransposeDownClick() } : nil,
+            toggleAutoscroll: { viewModel.onAutoscrollButtonClick() },
+            nextSong: playlist?.nextEntryId.map { id in { router.openPlaylistEntry(entryId: id) } },
+            previousSong: playlist?.previousEntryId.map { id in { router.openPlaylistEntry(entryId: id) } }
+        )
+    }
+
+    /// A Bluetooth page turner, foot pedal or keyboard press (`PageTurnerKeys.kt`)
+    private func pageTurner(forward: Bool, press: KeyPress) -> KeyPress.Result {
+        // ⌘, ⌥ or ⌃ with an arrow is a keyboard shortcut (`AppCommands`), not a page turner press
+        if !press.modifiers.isDisjoint(with: [.command, .option, .control]) { return .ignored }
+        switch state.pageTurnerMode {
+        case .off:
+            return .ignored
+        case .autoscroll:
+            if forward { viewModel.onAutoscrollButtonClick() } else { autoscroll.scroll(by: -autoscroll.pageHeight / 4) }
+        case .pageDown:
+            autoscroll.scroll(by: forward ? autoscroll.pageHeight : -autoscroll.pageHeight)
+        case .lineDown:
+            autoscroll.scroll(by: forward ? state.fontSizeSp * 2.4 : -state.fontSizeSp * 2.4)
+        }
+        return .handled
+    }
+}
+
+/// Turns `MagnifyGesture`'s magnification, which is since the pinch started, into each event's change, since
+/// `onZoom` multiplies the current font size (`TabViewModel.onZoom`). Each pinch starts with a new one.
+struct PinchZoom {
+    private var last: Double = 1
+
+    mutating func factor(magnification: Double) -> Double {
+        guard magnification > 0 else { return 1 }
+        defer { last = magnification }
+        return magnification / last
+    }
+}
+
+/// The previous and next songs of the playlist a tab was opened from (`TabPlaylistNavigation.kt`)
+private struct PlaylistNavigationBar: View {
+    let playlist: TabPlaylistUiState
+    let onOpen: (Int) -> Void
+
+    var body: some View {
+        HStack {
+            Button { if let id = playlist.previousEntryId { onOpen(id) } } label: {
+                Image(systemName: "chevron.backward")
+            }
+            .disabled(playlist.previousEntryId == nil)
+            .accessibilityLabel(L.s("generic_action_back"))
+            Spacer()
+            Label(playlist.title, systemImage: "music.note.list")
+                .font(.footnote)
+                .lineLimit(1)
+            Spacer()
+            Button { if let id = playlist.nextEntryId { onOpen(id) } } label: {
+                Image(systemName: "chevron.forward")
+            }
+            .disabled(playlist.nextEntryId == nil)
+            .accessibilityLabel(L.s("generic_action_next"))
+        }
+        .font(.title3)
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+}
+
+/// An empty file for `fileExporter` to create where the user chooses; the ViewModel writes the export there
+struct ExportPlaceholderDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.pdf, .plainText] }
+    static var writableContentTypes: [UTType] { [.pdf, .plainText] }
+    init() {}
+    init(configuration: ReadConfiguration) throws {}
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data()) }
+}
+
+#Preview("Tab") {
+    NavigationStack {
+        TabScreen(viewModel: FakeTabViewModel(tabId: "sample-amazing-grace"))
+    }
+    .environment(Router())
+}
+
+#Preview("Tablature, dark") {
+    NavigationStack {
+        TabScreen(viewModel: FakeTabViewModel(tabId: "sample-greensleeves"))
+    }
+    .environment(Router())
+    .preferredColorScheme(.dark)
+}

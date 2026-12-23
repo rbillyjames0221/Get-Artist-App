@@ -1,0 +1,29 @@
+{
+  "name": "tabslite-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:emulators": "vite --mode emulators",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc",
+    "test": "vitest run",
+    "viewports": "node scripts/viewports.mjs"
+  },
+  "dependencies": {
+    "@sentry/browser": "^11.23.0",
+    "firebase": "^13.4.0",
+    "marked": "^18.4.0",
+    "preact": "^11.3.0",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "@sentry/vite-plugin": "^11.24.0",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fire TV's DIAL service launches the app when a phone asks for this name (DialTvs.APP_NAME in :shared),
+     which then connects to SocketLineServer. -->
+<whisperplay>
+    <dial>
+        <application>
+            <dialid>TabsLite</dialid>
+            <authorizedOrigins>
+                <origin>package:com.gbros.tabslite</origin>
+            </authorizedOrigins>
+        </application>
+    </dial>
+</whisperplay>

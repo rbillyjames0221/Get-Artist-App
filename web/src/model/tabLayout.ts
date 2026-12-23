@@ -1,0 +1,77 @@
+/**
+ * How the tab page adapts to the screen: bigger text on tablets, and pinned chord diagrams in a
+ * rail at the side in landscape. Same rules as the app.
+ */
+
+/** The viewport's shorter side (CSS px) from which it's a tablet: bigger text and a two-wide chord rail. */
+export const TABLET_MIN_SIZE = 600;
+
+/** How much bigger the default tab text is on tablets. */
+export const TABLET_TEXT_SCALE = 1.3;
+
+/** The default tab text size for the viewport, when the tab has no size of its own. */
+export function defaultFontSize(phoneDefault: number, width: number, height: number): number {
+  return Math.min(width, height) >= TABLET_MIN_SIZE ? Math.round(phoneDefault * TABLET_TEXT_SCALE) : phoneDefault;
+}
+
+/** Whether the viewport is landscape, which remembers whether chords are pinned apart from portrait. Same rule as the app. */
+export function isLandscape(width: number, height: number): boolean {
+  return width > height;
+}
+
+/**
+ * The most chord diagrams wide the pinned chords' rail at the right of the tab can be until the
+ * user chooses its width: none in portrait (they're a row above the tab), two on landscape tablets,
+ * one on landscape phones.
+ */
+export function chordRailWidth(width: number, height: number): 0 | 1 | 2 {
+  if (!isLandscape(width, height)) return 0;
+  return Math.min(width, height) >= TABLET_MIN_SIZE ? 2 : 1;
+}
+
+/**
+ * How many chord diagrams wide the rail is until the user chooses its width: one if the chords fit in one column of `oneColumnHeight`
+ * in `availableHeight`, or else up to `maxColumns`, so a tablet shows them all without scrolling
+ * where it can. Same rule as the app's `TabPageLayout.chordRailColumns`.
+ */
+export function chordRailColumns(maxColumns: number, oneColumnHeight: number, availableHeight: number): number {
+  return oneColumnHeight > availableHeight ? Math.max(1, maxColumns) : 1;
+}
+
+/**
+ * The most chord diagrams wide the user can make the rail: as many as fit in `availableWidth` (each
+ * `chordWidth` wide, `gap` apart), but no more than the tab's `chordCount`, and at least one.
+ */
+export function widestChordRail(availableWidth: number, chordWidth: number, gap: number, chordCount: number): number {
+  return Math.max(1, Math.min(chordCount, Math.floor((availableWidth + gap) / (chordWidth + gap))));
+}
+
+/**
+ * How many chord diagrams wide the rail becomes when its edge is dragged `distance` outwards
+ * (negative makes it narrower) from `startColumns`: the nearest whole number of chords, each
+ * `columnWidth` including the space between them, up to `widest`.
+ */
+export function draggedChordRailColumns(startColumns: number, distance: number, columnWidth: number, widest: number): number {
+  return Math.max(1, Math.min(widest, Math.round(startColumns + distance / columnWidth)));
+}
+
+/** A phone's layout: `bar` upright, with controls at the bottom; `rail` on its side, with navigation at the left */
+export type PhoneLayout = 'bar' | 'rail';
+
+/** The media queries of the phone layouts. The stylesheet repeats them, so change both. */
+export const PHONE_QUERIES: Record<PhoneLayout, string> = {
+  bar: '(max-width: 599.98px)',
+  // only touch screens: a computer's window can be this short too
+  rail: '(min-width: 600px) and (max-height: 499.98px) and (pointer: coarse)',
+};
+
+/** Whether the viewport is a tablet's, for the styles that follow the rules above. */
+export function isTablet(width: number, height: number): boolean {
+  return Math.min(width, height) >= TABLET_MIN_SIZE;
+}
+
+/**
+ * The line height of tab text, as a multiple of its font size. A line with chords is twice as high,
+ * for the row of chords above it. The stylesheet takes it from `--tab-line-height`.
+ */
+export const TAB_LINE_HEIGHT = 1.4;

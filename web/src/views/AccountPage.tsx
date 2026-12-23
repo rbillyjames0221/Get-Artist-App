@@ -1,0 +1,309 @@
+import { useEffect, useState } from 'preact/hooks';
+import {
+  deleteAccount,
+  describeAuthError,
+  MIN_PASSWORD_LENGTH,
+  refreshEntitlement,
+  sendEmailLink,
+  setPassword,
+  signInWithGoogle,
+  signOut,
+  takeReturnAfterSignIn,
+  useAccount,
+  type AccountState,
+} from '../account/account';
+import { getSyncStatus, requestSync, subscribeSyncStatus, type SyncStatus } from '../account/sync';
+import { navigate } from '../router';
+import { Modal } from './components/Modal';
+import { ManageWebSubscription, PlusPurchase } from './components/PlusPurchase';
+import { useTitle } from './components/useTitle';
+import { PLAY_SUBSCRIPTIONS_URL, ROKU_SUBSCRIPTIONS_URL, SUPPORT_EMAIL } from './links';
+
+/** Whether the Roku app is out, as only it asks for a password (VITE_ROKU_ENABLED in web/.env) */
+const rokuAppReleased = import.meta.env.VITE_ROKU_ENABLED === 'true';
+
+/** Tabs Lite Pro: signing in, the subscription, and managing the account (the app's Account screen). */
+export function AccountPage() {
+  const account = useAccount(true);
+  useTitle('Account');
+  useEffect(() => {
+    refreshEntitlement();
+  }, []);
+
+  // back to the page that asked for an account, such as an invite
+  const signedIn = !!account.user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const back = takeReturnAfterSignIn();
+    if (back) navigate(back, true);
+  }, [signedIn]);
+
+  if (!account.ready) return <p class="status">Loading…</p>;
+  return <section>{account.user ? <SignedIn account={account} /> : <SignedOut />}</section>;
+}
+
+function PlusBenefits() {
+  return (
+    <div class="card">
+      <h2>Tabs Lite Pro</h2>
+      <ul class="benefits">
+        <li>Favorites and playlists synced across your devices</li>
+        <li>Share playlists with a link, and share private tabs and playlists with people you invite</li>
+        <li>In the app, show tabs on your TV with your phone as the remote</li>
+        <li>Bluetooth page turner and foot pedal support</li>
+        <li>Alternate and custom tunings, more instruments, and pitch calibration in the tuner</li>
+        <li>Chord diagrams for tenor banjo and in alternate tunings</li>
+        <li>Pick exactly which chords simplified tabs keep</li>
+        <li>Priority support</li>
+      </ul>
+    </div>
+  );
+}
+
+function SignedOut() {
+  const [email, setEmail] = useState('');
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const run = async (action: () => Promise<void>) => {
+    setError('');
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      setError(describeAuthError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <h1>Account</h1>
+      <PlusBenefits />
+      <p>Sign in with a free Tabs Lite account to subscribe, or to use a Pro subscription you already have.</p>
+      {error && <p class="status error">{error}</p>}
+      <div class="stack sign-in-options">
+        <button type="button" class="primary" disabled={busy} onClick={() => run(signInWithGoogle)}>
+          Sign in with Google
+        </button>
+        {sentTo ? (
+          <p class="status">We sent a sign-in link to {sentTo}. Open it in this browser to finish signing in.</p>
+        ) : (
+          <form
+            class="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                await sendEmailLink(email);
+                setSentTo(email.trim());
+              });
+            }}
+          >
+            <label>
+              Email
+              <input type="email" required value={email} autoComplete="email" onInput={(e) => setEmail(e.currentTarget.value)} />
+            </label>
+            <button type="submit" disabled={busy}>
+              Email me a sign-in link
+            </button>
+          </form>
+        )}
+      </div>
+    </>
+  );
+}
+
+function SignedIn({ account }: { account: AccountState }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [settingPassword, setSettingPassword] = useState(false);
+  const [error, setError] = useState('');
+  const e = account.entitlement;
+
+  let status = "This account doesn't have an active Pro subscription.";
+  if (account.isPlus && e) {
+    status = e.hasNoEndDate ? 'Pro is active with no end date.' : `Pro is active until ${e.expiresAt?.toLocaleDateString()}.`;
+  }
+
+  const supportHref = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('[Pro] Tabs Lite support')}&body=${encodeURIComponent(
+    `\n\n---\nAccount: ${account.user?.uid}\nSent from tabslite web`,
+  )}`;
+
+  return (
+    <>
+      <h1>Account</h1>
+      <p>Signed in as {account.user?.email ?? account.user?.displayName}</p>
+      <div class="card">
+        <h2>Tabs Lite Pro</h2>
+        <p>{status}</p>
+        {account.isPlus && <SyncStatusLine />}
+        {account.isPlus && (
+          <div class="actions">
+            {e?.hasPlaySubscription && (
+              <a class="button" href={PLAY_SUBSCRIPTIONS_URL} target="_blank" rel="noopener noreferrer">
+                Manage Google Play subscription
+              </a>
+            )}
+            {e?.hasRokuSubscription && (
+              <a class="button" href={ROKU_SUBSCRIPTIONS_URL} target="_blank" rel="noopener noreferrer">
+                Manage Roku subscription
+              </a>
+            )}
+            <a class="button" href={supportHref}>
+              Contact priority support
+            </a>
+            <ManageWebSubscription account={account} />
+          </div>
+        )}
+        <PlusPurchase account={account} />
+      </div>
+      {!account.isPlus && <PlusBenefits />}
+      {error && <p class="status error">{error}</p>}
+      <div class="actions">
+        <button type="button" onClick={() => signOut().catch((err) => setError(describeAuthError(err)))}>
+          Sign out
+        </button>
+        {rokuAppReleased && (
+          <button type="button" onClick={() => setSettingPassword(true)}>
+            Password for Roku
+          </button>
+        )}
+        <button type="button" class="danger" onClick={() => setConfirmingDelete(true)}>
+          Delete account
+        </button>
+      </div>
+      <p class="hint">Signing out keeps the favorites and playlists in this browser.</p>
+      {settingPassword && <PasswordDialog onClose={() => setSettingPassword(false)} />}
+      {confirmingDelete && <DeleteAccountDialog onClose={() => setConfirmingDelete(false)} />}
+    </>
+  );
+}
+
+function SyncStatusLine() {
+  const [status, setStatus] = useState<SyncStatus>(getSyncStatus);
+  useEffect(() => subscribeSyncStatus(setStatus), []);
+  return (
+    <p class={status.kind === 'error' ? 'status error' : 'status'}>
+      {syncStatusText(status)}{' '}
+      {status.kind !== 'syncing' && (
+        <button type="button" class="link-button" onClick={() => requestSync()}>
+          Sync now
+        </button>
+      )}
+    </p>
+  );
+}
+
+function syncStatusText(status: SyncStatus): string {
+  switch (status.kind) {
+    case 'off':
+      return 'Playlist sync starts in a moment.';
+    case 'syncing':
+      return 'Syncing playlists…';
+    case 'synced':
+      return `Playlists synced at ${new Date(status.at).toLocaleTimeString()}.`;
+    case 'error':
+      return status.message;
+  }
+}
+
+/** Sets the account's password, which only the Roku app asks for. */
+function PasswordDialog({ onClose }: { onClose: () => void }) {
+  const [password, setPasswordText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+
+  if (saved) {
+    return (
+      <Modal title="Password saved" onClose={onClose}>
+        <p>Sign in to Tabs Lite on your Roku with your email address and this password.</p>
+        <div class="actions">
+          <button type="button" class="primary" onClick={onClose}>
+            Done
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title="Password for Roku" onClose={onClose}>
+      <p>Tabs Lite on Roku signs in with your email address and a password. You don't need one anywhere else. A new password replaces any you set before.</p>
+      {error && <p class="status error">{error}</p>}
+      <form
+        class="stack"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError('');
+          setBusy(true);
+          try {
+            await setPassword(password);
+            setSaved(true);
+          } catch (err) {
+            setError(describeAuthError(err));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label>
+          New password
+          <input
+            type="password"
+            required
+            minLength={MIN_PASSWORD_LENGTH}
+            value={password}
+            autoComplete="new-password"
+            onInput={(e) => setPasswordText(e.currentTarget.value)}
+          />
+        </label>
+        <p class="hint">At least {MIN_PASSWORD_LENGTH} characters. You'll type it with a remote.</p>
+        <div class="actions">
+          <button type="button" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          <button type="submit" class="primary" disabled={busy}>
+            {busy ? 'Saving…' : 'Save password'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <Modal title="Delete account?" onClose={onClose}>
+      <p>
+        This permanently deletes your account and the playlists synced to it. Favorites and playlists in this browser are kept. A
+        Google Play or Roku subscription isn't cancelled automatically; cancel it where you bought it.
+      </p>
+      {error && <p class="status error">{error}</p>}
+      <div class="actions">
+        <button type="button" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="danger"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await deleteAccount();
+              onClose();
+            } catch (e) {
+              setError(`Couldn't delete the account: ${describeAuthError(e)}`);
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? 'Deleting…' : 'Delete account'}
+        </button>
+      </div>
+    </Modal>
+  );
+}

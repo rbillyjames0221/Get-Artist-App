@@ -1,0 +1,785 @@
+package com.gbros.tabslite.testing
+
+import android.content.Context
+import android.os.Parcel
+import androidx.core.os.bundleOf
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.gbros.tabslite.AppPlatform
+import com.gbros.tabslite.Edition
+import com.gbros.tabslite.data.AccountRepository
+import com.gbros.tabslite.data.AppDatabase
+import com.gbros.tabslite.data.DataAccess
+import com.gbros.tabslite.data.DefaultData
+import com.gbros.tabslite.data.NoAccountAuth
+import com.gbros.tabslite.data.NoAccountFunctions
+import com.gbros.tabslite.data.NoEntitlements
+import com.gbros.tabslite.data.NoGoogleSignIn
+import com.gbros.tabslite.data.NoProPurchases
+import com.gbros.tabslite.data.PlaylistRepository
+import com.gbros.tabslite.data.Preference
+import com.gbros.tabslite.data.SettingsRepository
+import com.gbros.tabslite.data.TabCacheCleaner
+import com.gbros.tabslite.data.TabRepository
+import com.gbros.tabslite.data.UsageReporter
+import com.gbros.tabslite.data.tab.TabType
+import com.gbros.tabslite.data.tuner.TunerInstrument
+import com.gbros.tabslite.ui.tuner.TunerViewModel
+import com.gbros.tabslite.ui.tuner.TuningPickerViewModel
+import com.gbros.tabslite.ui.create.CreateTabViewModel
+import com.gbros.tabslite.ui.account.AccountViewModel
+import com.gbros.tabslite.data.sync.SharingRules
+import com.gbros.tabslite.ui.common.JoinViewModel
+import com.gbros.tabslite.ui.common.TabSharingViewModel
+import com.gbros.tabslite.ui.search.SongVersionViewModel
+import com.gbros.tabslite.ui.home.HomeViewModel
+import com.gbros.tabslite.ui.home.StorageStatus
+import com.gbros.tabslite.ui.playlist.PlaylistViewModel
+import com.gbros.tabslite.ui.playlist.SharedPlaylistViewModel
+import com.gbros.tabslite.ui.search.SearchViewModel
+import com.gbros.tabslite.ui.settings.AdvancedSettingsViewModel
+import com.gbros.tabslite.data.cast.CastRepository
+import com.gbros.tabslite.data.cast.NoCastTransport
+import com.gbros.tabslite.data.cast.CompositeCastTransport
+import com.gbros.tabslite.data.cast.WebRtcCastTransport
+import com.gbros.tabslite.ui.tab.TabViewModel
+import com.gbros.tabslite.utilities.FeedbackSender
+import com.gbros.tabslite.utilities.UserFeedback
+import com.gbros.tabslite.utilities.MetricsSink
+import com.gbros.tabslite.utilities.UsageMetrics
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.rules.TestRule
+import org.junit.runner.Description
+import org.junit.runners.model.Statement
+import java.util.concurrent.Executor
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/**
+ * A freshly installed Tabs Lite of [edition], as a rule for one Robolectric test: real ViewModels on an
+ * in-memory database, the internet replaced by [backend], and background work waiting for [settle]
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TestApp(val edition: Edition = Edition.FULL) : TestRule {
+
+    /**
+     * The internet, as far as the app can tell
+     */
+    val backend = FakeTabsBackend()
+
+    /**
+     * The account server: who's signed in, Pro entitlements, and the account functions
+     */
+    val accountServer = FakeAccountServer()
+
+    /**
+     * The Google accounts on the device, as the account picker offers them
+     */
+    val googleAccounts = FakeGoogleSignIn()
+
+    /**
+     * The device's app store, selling Tabs Lite Pro
+     */
+    val playStore = FakePlayStore()
+
+    /**
+     * The synced and shared playlists on the server, as far as the app can tell
+     */
+    val remotePlaylists = FakeRemotePlaylistStore()
+
+    /** The TV app on the other end of the Cast link, only connected by a test that casts */
+    val castTransport = FakeCastTransport("Living room TV")
+
+    /** The TV browsers showing tabslite.com/cast, by the codes they show; none unless a test adds one */
+    val tvBrowsers = FakeCastSignaling()
+
+    /** The WebRTC connections the phone made to [tvBrowsers] */
+    val tvBrowserPeers = FakePeerChannelFactory()
+
+    /** The phone's Cast repository: [castTransport] and [tvBrowsers] in the full edition, as the app's, and [NoCastTransport] in foss */
+    val cast: CastRepository by lazy {
+        val scope = TestScope(dispatcher)
+        val transport = if (edition == Edition.FULL) {
+            CompositeCastTransport(listOf(castTransport, WebRtcCastTransport(tvBrowsers, tvBrowserPeers, scope)), scope)
+        } else {
+            NoCastTransport
+        }
+        CastRepository(transport, scope, seekIntervalMs = 0)
+    }
+
+    /**
+     * The feedback the user sent from the app, oldest first
+     */
+    val sentFeedback = mutableListOf<UserFeedback>()
+
+    /** Whether sending feedback fails (the sender returns false) */
+    var feedbackFails = false
+
+    /** Adds what the user sends to [sentFeedback], unless [feedbackFails] */
+    private val feedback = FeedbackSender { sent, _ ->
+        if (feedbackFails) return@FeedbackSender false
+        sentFeedback.add(sent)
+    }
+
+    /**
+     * The files on the device the user can import from and export to
+     */
+    val documents = FakeDocuments()
+
+    /** The PDF writer tabs are exported with */
+    val pdfWriter = FakeTabPdfWriter()
+
+    /**
+     * The device microphone, for the tuner and chord following
+     */
+    val microphone = FakeMicrophone()
+
+    /** Settings the maintainer changes without a release, such as how many chord following sessions are recorded */
+    val remoteSettings = FakeRemoteSettings()
+
+    /** Whether the device's connection is metered; metered to start with */
+    val network = FakeNetworkConditions()
+
+    /** Where chord following recordings are uploaded */
+    val recordingStore = FakeChordFollowRecordingStore()
+
+    /**
+     * The device speaker, for the tuner's reference tones
+     */
+    val speaker = FakeSpeaker()
+
+    /**
+     * The usage metrics the app recorded
+     */
+    val metrics = RecordingMetrics()
+
+    /**
+     * Runs all of the app's background work. Advanced by [settle].
+     */
+    val dispatcher = StandardTestDispatcher()
+
+    /** The app's in-memory database, made when the test starts */
+    private lateinit var database: AppDatabase
+
+    /** The [database]'s DAO */
+    private val dataAccess: DataAccess get() = database.dataAccess()
+
+    /** The tab repository the screens share */
+    private lateinit var tabs: TabRepository
+
+    /** The account repository, on the fake account services in the full edition and the `No*` ones in foss */
+    lateinit var account: AccountRepository
+        private set
+
+    /** The playlist repository, made again by [restartPlaylistSync] */
+    private lateinit var playlists: PlaylistRepository
+
+    /** The scope of [playlists]' background work, cancelled by [restartPlaylistSync] */
+    private lateinit var playlistScope: TestScope
+
+    /** Clears cached tabs for [foregroundWithLowStorage] */
+    private lateinit var tabCache: TabCacheCleaner
+
+    /** Reports the app's use for [reportUsage] */
+    private lateinit var usage: UsageReporter
+
+    /**
+     * The app's clock, moved on by [passHours]
+     */
+    private var clockMs = 1_800_000_000_000L
+
+    /** The app's clock, at [clockMs] */
+    private val clock = object : Clock {
+        override fun now(): Instant = Instant.fromEpochMilliseconds(clockMs)
+    }
+
+    /**
+     * The app's clock as its timers see it, which moves on only while the app is open and the
+     * device awake ([passMinutesWhileOpen]), not when time passes asleep ([passHours])
+     */
+    private val timerClockMs = MutableStateFlow(clockMs)
+
+    /**
+     * The time now on the app's clock, in epoch milliseconds
+     */
+    val nowMs: Long get() = clockMs
+
+    /**
+     * Each opened screen's ViewModel, in a store of its own so closing the screen can clear it
+     */
+    private val viewModelStores = mutableListOf<ViewModelStore>()
+    /** The screens open now, which stop observing when the test ends */
+    private val openScreens = mutableListOf<OpenScreen>()
+
+    /**
+     * Run [block] with this app as its receiver, so it can call [newHome], [shown], [backend], ...
+     * directly
+     */
+    fun scenario(block: TestApp.() -> Unit) {
+        block()
+    }
+
+    /**
+     * Let all of the app's pending background work finish (database writes, downloads, ...)
+     */
+    fun settle() {
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
+    /**
+     * Let the app's background work run for [ms] of its time, leaving what's due later (timeouts,
+     * retries) waiting, as when something happens while the app waits for a server
+     */
+    fun settleFor(ms: Long) {
+        dispatcher.scheduler.advanceTimeBy(ms)
+        dispatcher.scheduler.runCurrent()
+    }
+
+    /**
+     * What this state shows once the app has settled. Collects it meanwhile, like a visible screen does.
+     */
+    fun <T> StateFlow<T>.shown(): T {
+        val collector = TestScope(dispatcher).launch { collect { } }
+        try {
+            settle()
+            return value
+        } finally {
+            collector.cancel()
+        }
+    }
+
+    /**
+     * Sign in as the user with [uid] (a free account, unless [accountServer] gave it Pro), or sign
+     * out for null
+     */
+    fun signIn(uid: String?) {
+        accountServer.signInAs(uid)
+        settle()
+    }
+
+    /** The app was upgraded from version 4.2.0, with the tabs with [tabIds] saved without an author */
+    fun upgradeFromOldVersionWith(tabIds: List<String>) {
+        TestScope(dispatcher).launch { dataAccess.upsert(Preference(Preference.OLD_TABS_TO_CLAIM, tabIds.joinToString(","))) }
+        settle()
+    }
+
+    /**
+     * Sign in as the user with [uid], with a Tabs Lite Pro subscription
+     */
+    fun signInWithPro(uid: String) {
+        accountServer.grantPro(uid)
+        accountServer.signInAs(uid)
+        settle()
+    }
+
+    /**
+     * Open the email sign-in link sent to [email] on this device, as `HomeActivity` does when the
+     * link opens the app
+     */
+    fun openEmailSignInLink(email: String): AccountRepository.EmailLinkResult {
+        val result = TestScope(dispatcher).async { account.completeEmailSignIn(FakeAccountServer.EMAIL_LINK_PREFIX + email) }
+        settle()
+        return result.getCompleted()
+    }
+
+    /**
+     * Starts or recreates the activity as `RootNavHost` does: returns whether it opened the account
+     * screen for an email sign-in link waiting for its address, which it doesn't if [accountScreenOpen]
+     */
+    fun startActivity(accountScreenOpen: Boolean = false): Boolean {
+        settle()
+        if (!account.emailLinkNeedsAccountScreen.value) return false
+        account.accountScreenOpenedForEmailLink()
+        return !accountScreenOpen
+    }
+
+    /**
+     * End the signed in user's Tabs Lite Pro subscription, keeping them signed in
+     */
+    fun losePro() {
+        account.signedInUid.value?.let(accountServer::endPro)
+        settle()
+    }
+
+    /** The system blocks the app's network access: the device is still connected, but the app's requests fail */
+    fun blockNetwork() {
+        backend.failure = FakeTabsBackend.Failure.Offline
+        playlists.onNetworkStateChanged(PlaylistRepository.NetworkState.Blocked)
+        settle()
+    }
+
+    /**
+     * The device loses its internet connection
+     */
+    fun disconnect() {
+        backend.failure = FakeTabsBackend.Failure.Offline
+        playlists.onNetworkStateChanged(PlaylistRepository.NetworkState.None)
+        settle()
+    }
+
+    /**
+     * The device is connected again, and the app may use the network
+     */
+    fun reconnect() {
+        backend.failure = null
+        playlists.onNetworkStateChanged(PlaylistRepository.NetworkState.Available)
+        settle()
+    }
+
+    /** The user comes back to the app, which retries the playlist tab downloads that failed */
+    fun bringToForeground() {
+        playlists.retryMissingTabDownloads()
+        settle()
+    }
+
+    /**
+     * The app comes to the foreground while the device is [low] on storage (100 MB of 64 GB free, or
+     * 10 GB if not), clearing cached tabs if low as [com.gbros.tabslite.AndroidAppContainer.onAppForeground] does
+     */
+    fun foregroundWithLowStorage(low: Boolean = true) {
+        val mb = 1024L * 1024L
+        val free = if (low) 100 * mb else 10 * 1024 * mb
+        TestScope(dispatcher).launch { tabCache.clearIfStorageIsLow(usableBytes = free, totalBytes = 64 * 1024 * mb) }
+        settle()
+    }
+
+    /**
+     * Let [hours] pass on the app's clock
+     */
+    fun passHours(hours: Int) {
+        clockMs += hours * 60L * 60L * 1000L
+    }
+
+    /**
+     * Let [minutes] pass with the app open, so its timers run as well as its clock moving on
+     */
+    fun passMinutesWhileOpen(minutes: Int) {
+        clockMs += minutes * 60L * 1000L
+        timerClockMs.value = clockMs
+        settle()
+    }
+
+    /** The app comes back to the foreground, as the account sees it ([AccountRepository.onAppForeground]) */
+    fun comeToForeground() {
+        account.onAppForeground()
+        settle()
+    }
+
+    /**
+     * Popular refreshes from the server, as it does on every launch, replacing all of its entries
+     * with new ones
+     */
+    fun refreshPopular() {
+        TestScope(dispatcher).launch { playlists.refreshTopTabs() }
+        settle()
+    }
+
+    /**
+     * The app reports that it's being used, as it does when it starts or comes to the foreground
+     */
+    fun reportUsage() {
+        TestScope(dispatcher).launch { usage.reportIfDue() }
+        settle()
+    }
+
+    /**
+     * The system lets the app use the network again, but the server only answers after
+     * [whileUnreachableMs] of the app's work has run
+     */
+    fun reconnectBeforeTheServerIsReachable(whileUnreachableMs: Long) {
+        playlists.onNetworkStateChanged(PlaylistRepository.NetworkState.Available)
+        dispatcher.scheduler.advanceTimeBy(whileUnreachableMs)
+        dispatcher.scheduler.runCurrent()
+        backend.failure = null
+        settle()
+    }
+
+    /**
+     * Open the home screen (Favorites, Popular, playlists). [storage] is the device storage, for the
+     * storage full banner.
+     */
+    fun newHome(storage: StorageStatus = StorageStatus.Available): TestHomeScreen {
+        val viewModel = keep(HomeViewModel(tabs = tabs, playlists = playlists, account = account, settings = SettingsRepository(dataAccess), ioDispatcher = dispatcher, storage = storage, feedback = feedback, documents = documents))
+        return TestHomeScreen(viewModel, documents).also(::open)
+    }
+
+    /**
+     * Search for [query], as from the search bar
+     */
+    fun newSearch(query: String): TestSearchScreen = newSearchScreen(query = query, artistId = null)
+
+    /**
+     * Every song by the artist with [artistId], as from an artist's name on a tab
+     */
+    fun newArtistSongs(artistId: String, artistName: String = ""): TestSearchScreen =
+        newSearchScreen(query = "", artistId = artistId, artistName = artistName)
+
+    /** Opens the search screen for [query], or for the songs of the artist with [artistId] if it's not null */
+    private fun newSearchScreen(query: String, artistId: String?, artistName: String = ""): TestSearchScreen {
+        val viewModel = keep(
+            SearchViewModel(
+                query = query,
+                artistId = artistId,
+                tabs = tabs,
+                settings = SettingsRepository(dataAccess),
+                account = account,
+                artistName = artistName,
+            )
+        )
+        return TestSearchScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open a playlist, as from the Playlists tab
+     */
+    fun newPlaylistScreen(playlistId: Int): TestPlaylistScreen {
+        val viewModel = keep(PlaylistViewModel(playlistId = playlistId, playlists = playlists, account = account, feedback = feedback, ioDispatcher = dispatcher))
+        return TestPlaylistScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the playlist shared as [shareId], as from its link
+     */
+    fun newSharedPlaylist(shareId: String): TestSharedPlaylistScreen {
+        val viewModel = keep(SharedPlaylistViewModel(shareId = shareId, playlists = playlists, account = account))
+        return TestSharedPlaylistScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open an invite [link] to a private tab or playlist, showing the sheet to join it (over the
+     * tab or playlist, which tests open themselves)
+     */
+    fun newJoin(link: String): TestJoinSheet {
+        val invite = requireNotNull(SharingRules.parseInviteLink(link)) { "Not an invite link: $link" }
+        val viewModel = keep(JoinViewModel(invite.target, invite.id, invite.secret, tabs, playlists, account))
+        return TestJoinSheet(viewModel).also(::open)
+    }
+
+    /**
+     * The sheet to join that opening the invite [link] shows, as the tab and shared playlist screens
+     * decide with [SharingRules.inviteToJoin]; null where this edition has no accounts
+     */
+    fun joinSheetFor(link: String): TestJoinSheet? {
+        val invite = requireNotNull(SharingRules.parseInviteLink(link)) { "Not an invite link: $link" }
+        SharingRules.inviteToJoin(invite.secret, edition.accountsAvailable) ?: return null
+        return newJoin(link)
+    }
+
+    /** Open the share dialog of the private tab with [tabId], as from the tab screen */
+    fun newTabShareDialog(tabId: String): TestTabShareDialog {
+        val viewModel = keep(TabSharingViewModel(tabId, tabs, playlists, account))
+        return TestTabShareDialog(viewModel).also(::open)
+    }
+
+    /**
+     * Open the versions of the song with [songId], as from search results, showing the versions of
+     * [type] first if it has any
+     */
+    fun newSongVersions(songId: String, type: TabType? = null): TestSongVersionScreen {
+        val viewModel = keep(SongVersionViewModel(songId = songId, tabs = tabs, account = account, initialType = type))
+        return TestSongVersionScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the Tabs Lite Pro account screen
+     */
+    fun newAccountScreen(): TestAccountScreen {
+        val viewModel = keep(AccountViewModel(account))
+        return TestAccountScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the advanced settings screen, as from the settings dialog
+     */
+    fun newAdvancedSettings(): TestAdvancedSettingsScreen {
+        val viewModel = keep(AdvancedSettingsViewModel(SettingsRepository(dataAccess), account))
+        return TestAdvancedSettingsScreen(viewModel).also(::open)
+    }
+
+
+    /**
+     * Start writing a version of the song with [songId] (if null, one picked in the editor from a search for
+     * [songQuery]), from the content of [startingTabId] if given, or from a file [importFile] reads
+     */
+    fun newCreateTab(songId: String? = null, startingTabId: String? = null, importFile: (suspend () -> String)? = null, songQuery: String? = null, savedState: SavedStateHandle = SavedStateHandle()): TestCreateTabScreen {
+        val viewModel = keep(CreateTabViewModel(songId, startingTabId, null, tabs, playlists, SettingsRepository(dataAccess), account, feedback, importFile = importFile, initialSongQuery = songQuery, savedState = savedState, ioDispatcher = dispatcher))
+        return TestCreateTabScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Start suggesting a fix to the tab with [tabId] of the song with [songId], as from the tab screen's
+     * Edit tab, Suggest a fix (or from a file the user picked to import, which [importFile] reads)
+     */
+    fun newSuggestFix(songId: String, tabId: String, importFile: (suspend () -> String)? = null, savedState: SavedStateHandle = SavedStateHandle()): TestCreateTabScreen {
+        val viewModel = keep(CreateTabViewModel(songId, null, tabId, tabs, playlists, SettingsRepository(dataAccess), account, feedback, importFile = importFile, savedState = savedState, ioDispatcher = dispatcher))
+        return TestCreateTabScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Start changing the user's own private or pending tab with [tabId] of the song with [songId] in place, as
+     * from the tab screen's Edit tab, Edit your tab
+     */
+    fun newEditOwnTab(songId: String, tabId: String): TestCreateTabScreen {
+        val viewModel = keep(CreateTabViewModel(songId, null, tabId, tabs, playlists, SettingsRepository(dataAccess), account, feedback, editOwn = true, ioDispatcher = dispatcher))
+        return TestCreateTabScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the tuner
+     */
+    fun newTuner(): TestTunerScreen {
+        val viewModel = keep(TunerViewModel(SettingsRepository(dataAccess), account, microphone, speaker, audioDispatcher = dispatcher))
+        return TestTunerScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the tuner's tuning picker on [instrument]'s tunings, as from the tuner, or on the list of
+     * instruments if it's null
+     */
+    fun newTuningPicker(instrument: TunerInstrument? = TunerInstrument.Guitar): TestTuningPickerScreen {
+        val viewModel = keep(TuningPickerViewModel(SettingsRepository(dataAccess), account, instrument))
+        return TestTuningPickerScreen(viewModel).also(::open)
+    }
+
+    /**
+     * Open the tab with [tabId], as from search results or a link
+     */
+    fun newTabScreen(tabId: String, from: UsageMetrics.TabSource? = null): TestTabScreen = openTabScreen(tabId = tabId, entryId = null, from = from)
+
+    /**
+     * Open the playlist entry with [entryId], as from a playlist or Favorites
+     */
+    fun newPlaylistEntryScreen(entryId: Int, from: UsageMetrics.TabSource? = null, savedState: SavedStateHandle = SavedStateHandle()): TestTabScreen =
+        openTabScreen(tabId = null, entryId = entryId, from = from, savedState = savedState)
+
+    /** Open the tab with [tabId], its screen shown before its state is first collected rather than after */
+    fun newTabScreenInFrontAtOnce(tabId: String): TestTabScreen = openTabScreen(tabId = tabId, entryId = null, inFrontAtOnce = true)
+
+    /** Opens the tab screen for [tabId] or the playlist entry [entryId], shown and settled */
+    private fun openTabScreen(tabId: String?, entryId: Int?, from: UsageMetrics.TabSource? = null, inFrontAtOnce: Boolean = false, savedState: SavedStateHandle = SavedStateHandle()): TestTabScreen {
+        val viewModel = keep(
+            TabViewModel(
+                tabId = tabId,
+                entryId = entryId,
+                defaultFontSize = DEFAULT_FONT_SIZE_SP,
+                tabs = tabs,
+                playlists = playlists,
+                account = account,
+                settings = SettingsRepository(dataAccess),
+                ioDispatcher = dispatcher,
+                feedback = feedback,
+                audioInput = microphone,
+                documents = documents,
+                pdfWriter = pdfWriter,
+                openedFrom = from,
+                cast = cast,
+                savedState = savedState,
+                // as on a phone with the Play edition, whose review sheet the foss edition doesn't have
+                canAskForReview = edition == Edition.FULL,
+            )
+        )
+        return TestTabScreen(viewModel, documents).also {
+            if (inFrontAtOnce) it.comeToFront()
+            open(it)
+            it.comeToFront()
+            settle()
+        }
+    }
+
+    /** Starts [screen] observing its state, with the ViewModel [keep] stored last, and settles */
+    private fun open(screen: OpenScreen) {
+        screen.viewModelStore = viewModelStores.last()
+        openScreens.add(screen)
+        screen.startObserving(TestScope(dispatcher))
+        settle()
+    }
+
+    /**
+     * Close [screen], as the back button does, clearing its ViewModel
+     */
+    fun close(screen: OpenScreen) {
+        screen.stopObserving()
+        screen.viewModelStore?.clear()
+        openScreens.remove(screen)
+        settle()
+    }
+
+    /**
+     * Leave [screen] for a while (another screen on top of it, or the app in the background) and
+     * return to it, keeping its ViewModel. Its state stops being collected meanwhile.
+     */
+    fun leaveAndReturn(screen: OpenScreen) {
+        screen.stopObserving()
+        dispatcher.scheduler.advanceTimeBy(60_000)
+        settle()
+        screen.startObserving(TestScope(dispatcher))
+        settle()
+    }
+
+    /**
+     * Closes [screen] as if its process were stopped, returning [savedState] written to a parcel and read
+     * back, as a new process gets it; open the screen again with that
+     */
+    fun stopProcess(screen: OpenScreen, savedState: SavedStateHandle): SavedStateHandle {
+        close(screen)
+        val bundle = bundleOf(*savedState.keys().map { it to savedState.get<Any?>(it) }.toTypedArray())
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeBundle(bundle)
+            parcel.setDataPosition(0)
+            val restored = requireNotNull(parcel.readBundle(javaClass.classLoader))
+            @Suppress("DEPRECATION")
+            return SavedStateHandle(restored.keySet().associateWith { restored.get(it) })
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    /**
+     * Keep [viewModel] until the end of the test, then clear it like Android does when its screen
+     * is closed
+     */
+    private fun <VM : ViewModel> keep(viewModel: VM): VM {
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = viewModel as T
+        }
+        val store = ViewModelStore().also(viewModelStores::add)
+        return ViewModelProvider(store, factory)["viewModel", viewModel.javaClass]
+    }
+
+    override fun apply(base: Statement, description: Description): Statement = object : Statement() {
+        override fun evaluate() {
+            start()
+            try {
+                base.evaluate()
+            } finally {
+                stop()
+            }
+        }
+    }
+
+    /** Builds the app on a fresh in-memory database and inserts its default rows, before each test */
+    private fun start() {
+        Dispatchers.setMain(dispatcher)
+
+        // run database work inline, on whichever (test) coroutine asked for it, so settle() covers it
+        val inline = Executor { it.run() }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        database = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .setQueryExecutor(inline)
+            .setTransactionExecutor(inline)
+            .build()
+        tabs = TabRepository(dataAccess, backend, clock, scope = TestScope(dispatcher), remoteSettings = remoteSettings, network = network, recordingStore = recordingStore)
+        account = if (edition.accountsAvailable) {
+            AccountRepository(
+                dataAccess = dataAccess,
+                scope = TestScope(dispatcher),
+                auth = accountServer,
+                googleSignIn = googleAccounts,
+                entitlements = accountServer,
+                functions = accountServer,
+                purchases = if (edition.proAvailable) playStore else NoProPurchases,
+                proAvailable = edition.proAvailable,
+                clock = clock,
+                waitUntil = { time -> timerClockMs.first { it >= time.toEpochMilliseconds() } },
+            )
+        } else {
+            // what an edition without accounts wires
+            AccountRepository(
+                dataAccess = dataAccess,
+                scope = TestScope(dispatcher),
+                auth = NoAccountAuth,
+                googleSignIn = NoGoogleSignIn,
+                entitlements = NoEntitlements,
+                functions = NoAccountFunctions,
+                purchases = NoProPurchases,
+                accountsAvailable = false,
+            )
+        }
+        account.start()
+        // the tab servers see whoever is signed in, as the full edition's backend does. Without accounts the
+        // app never signs in, so they always see a signed-out reader.
+        if (edition.accountsAvailable) {
+            TestScope(dispatcher).launch { accountServer.currentUser.collect { user -> backend.signedInUid = user?.uid; remotePlaylists.signedInUid = user?.uid } }
+        }
+        if (edition.accountsAvailable) TestScope(dispatcher).launch { tabs.claimOldTabsOnSignIn(account.signedInUid) }
+        // the servers check invites and Pro as the Firestore rules do, on the app's clock
+        backend.now = { nowMs }
+        backend.isEntitled = accountServer::hasPro
+        backend.playlistMembers = remotePlaylists::membersOf
+        backend.playlistIsLive = remotePlaylists::isLive
+        remotePlaylists.now = { nowMs }
+        remotePlaylists.isEntitled = accountServer::hasPro
+        startPlaylists()
+        tabCache = TabCacheCleaner(tabs, dataAccess, compactDatabase = { database.openHelper.writableDatabase.execSQL("VACUUM") }, now = { nowMs })
+
+        usage = UsageReporter(
+            dataAccess = { dataAccess },
+            settings = SettingsRepository(dataAccess),
+            platform = AppPlatform.ANDROID,
+            accountState = account::awaitSignedInAndPro,
+            today = { clock.now().toLocalDateTime(TimeZone.UTC).date },
+        )
+        UsageMetrics.sink = metrics
+
+        // what the app inserts on every launch
+        TestScope(dispatcher).launch { DefaultData.insert(dataAccess) }
+        settle()
+    }
+
+    /** Makes [playlists] on a new [playlistScope] and starts its account work */
+    private fun startPlaylists() {
+        playlistScope = TestScope(dispatcher + Job())
+        playlists = PlaylistRepository(database, backend, account, remotePlaylists, playlistScope, clock)
+        playlists.startAccountWork()
+    }
+
+    /**
+     * The app's process is killed, [whileClosed] happens, and the app starts again: what playlist
+     * sync kept only in memory is lost. Screens open before it keep the old process's playlists.
+     */
+    fun restartPlaylistSync(whileClosed: () -> Unit) {
+        playlistScope.cancel()
+        settle()
+        whileClosed()
+        startPlaylists()
+        settle()
+    }
+
+    /** Closes every screen and the database after each test */
+    private fun stop() {
+        UsageMetrics.sink = MetricsSink.None
+        openScreens.forEach { it.stopObserving() }
+        openScreens.clear()
+        viewModelStores.forEach { it.clear() }
+        viewModelStores.clear()
+        settle()
+        database.close()
+        Dispatchers.resetMain()
+    }
+
+    companion object {
+        /** The font size tab screens open with, in sp */
+        private const val DEFAULT_FONT_SIZE_SP = 14f
+    }
+}

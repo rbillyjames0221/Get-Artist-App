@@ -1,0 +1,28 @@
+package com.gbros.tabslite.data.tuner
+
+/** [key] is the name of the tuning's Android string resource, for platforms that look the text up by name */
+enum class TuningName(val key: String) {
+    AStandard("tuner_tuning_a_standard"),
+    BStandard("tuner_tuning_b_standard"),
+    Baritone("tuner_tuning_baritone"),
+    CSharpStandard("tuner_tuning_c_sharp_standard"),
+    CStandard("tuner_tuning_c_standard"),
+    Dadgad("tuner_tuning_dadgad"),
+    DoubleC("tuner_tuning_double_c"),
+    DoubleDropD("tuning_double_drop_d"),
+    DropA("tuner_tuning_drop_a"),
+    DropB("tuner_tuning_drop_b"),
+    DropBFlat("tuner_tuning_drop_b_flat"),
+    DropC("tuner_tuning_drop_c"),
+    DropD("tuner_tuning_drop_d"),
+    FullStepDown("tuner_tuning_full_step_down"),
+    HalfStepDown("tuner_tuning_half_step_down"),
+    LowC("tuner_tuning_low_c"),
+    LowG("tuner_tuning_low_g"),
+    OpenC("tuning_open_c"),
+    OpenD("tuner_tuning_open_d"),
+    OpenE("tuner_tuning_open_e"),
+    OpenG("tuner_tuning_open_g"),
+    RussianOpenG("tuner_tuning_russian_open_g"),
+    Standard("tuner_tuning_standard"),
+}

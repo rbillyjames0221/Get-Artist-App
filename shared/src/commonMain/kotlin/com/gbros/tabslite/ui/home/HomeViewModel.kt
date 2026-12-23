@@ -1,0 +1,482 @@
+package com.gbros.tabslite.ui.home
+
+import com.gbros.tabslite.ui.common.CreateOnWeb
+import com.gbros.tabslite.ui.common.createUserPlaylist
+import com.gbros.tabslite.utilities.Screenshot
+import com.gbros.tabslite.utilities.AppLog
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.gbros.tabslite.ui.common.Message
+import com.gbros.tabslite.data.AccountRepository
+import com.gbros.tabslite.data.FontStyle
+import com.gbros.tabslite.data.PlaylistRepository
+import com.gbros.tabslite.data.PlaylistRepository.ImportStatus
+import com.gbros.tabslite.data.Settings
+import com.gbros.tabslite.data.SettingsRepository
+import com.gbros.tabslite.data.TabRepository
+import com.gbros.tabslite.data.ThemeSelection
+import com.gbros.tabslite.data.playlist.Playlist
+import com.gbros.tabslite.data.playlist.PlaylistBackup
+import com.gbros.tabslite.data.playlist.PlaylistEntry
+import com.gbros.tabslite.data.playlist.PlaylistTab
+import com.gbros.tabslite.ui.search.TabSearchBarViewModel
+import com.gbros.tabslite.utilities.ErrorReports
+import com.gbros.tabslite.utilities.DocumentFiles
+import com.gbros.tabslite.utilities.FeedbackSender
+import com.gbros.tabslite.utilities.UserFeedback
+import com.gbros.tabslite.utilities.TAG
+import com.gbros.tabslite.utilities.TabsBackend
+import com.gbros.tabslite.ui.common.PlaylistsSortBy
+import com.gbros.tabslite.ui.common.SongSelection
+import com.gbros.tabslite.ui.common.SongSelectionUiState
+import com.gbros.tabslite.ui.common.SortBy
+import com.gbros.tabslite.ui.common.UserMessage
+import com.gbros.tabslite.utilities.UsageMetrics
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** One of the song lists on the home screen (Favorites or Popular) */
+data class SongListUiState(
+    /** The songs, sorted by [sortBy] */
+    val songs: List<PlaylistTab> = emptyList(),
+    /** The order the songs are in */
+    val sortBy: SortBy = SortBy.DateAdded,
+
+    /** The list hasn't been read yet, so the screen shows nothing rather than an empty list */
+    val isLoading: Boolean = false,
+) {
+    /** Whether the list has been read and has no songs */
+    val isEmpty: Boolean get() = !isLoading && songs.isEmpty()
+}
+
+/** What the home screen shows */
+data class HomeUiState(
+    /** The songs in Favorites */
+    val favorites: SongListUiState = SongListUiState(sortBy = Settings().favoritesSort),
+    /** The songs in the Popular list */
+    val popular: SongListUiState = SongListUiState(sortBy = Settings().popularSort),
+
+    /** Only the ones that match [playlistQuery] */
+    val playlists: List<Playlist> = emptyList(),
+    /** The order of [playlists] */
+    val playlistsSortBy: PlaylistsSortBy = Settings().playlistSort,
+    /** What the user is searching their playlists for; [playlists] only has the ones that match it */
+    val playlistQuery: String = "",
+
+    /** Whatever [playlistQuery] is */
+    val playlistCount: Int = 0,
+    /** The sync IDs of the playlists the signed in account shares with a link; empty when signed out */
+    val sharedPlaylistSyncIds: Set<String> = emptySet(),
+    /** The sync IDs of the signed in account's playlists that are shared with people */
+    val playlistsSharedWithPeople: Set<String> = emptySet(),
+
+    /** The iOS app applies it from its home state */
+    val appTheme: ThemeSelection = Settings().appTheme,
+    /** The font tab content is shown in */
+    val fontStyle: FontStyle = Settings().fontStyle,
+    /** Whether Import tab first says which files it reads; false once the user asked not to be told again */
+    val showImportTabFormats: Boolean = !Settings().importTabFormatsDismissed,
+    /** Whether the signed in account has Tabs Lite Pro now */
+    val isPlus: Boolean = false,
+    /** The signed in account's email address, which the feedback form starts with, or null if signed out */
+    val accountEmail: String? = null,
+    /** Whether this edition has accounts */
+    val accountsAvailable: Boolean = true,
+    /** Whether this edition has Pro, which the account entry is then named after */
+    val proAvailable: Boolean = true,
+
+    /** From 0 to 1 (0 when there's none) */
+    val importProgress: Float = 0f,
+    /** The message to show the user, or null; cleared once shown */
+    val userMessage: UserMessage? = null,
+    /** The songs picked from Favorites or Popular to add to a playlist */
+    val selection: SongSelectionUiState = SongSelectionUiState(),
+
+    /**
+     * The device storage was full when the app started, so it runs on an in-memory copy of the saved
+     * playlists and nothing the user changes is saved
+     */
+    val storageFull: Boolean = false,
+) {
+    /** Whether the menu has the account entry, which only editions with accounts have */
+    val showAccount: Boolean get() = accountsAvailable
+
+    /** Importing a tab file needs sign-in to submit */
+    val showImportTab: Boolean get() = accountsAvailable
+
+    /** Null for the app's own create screen */
+    val createTabOnWebUrl: String? get() = if (accountsAvailable) null else CreateOnWeb.CREATE
+    /** Whether Send feedback is an email (without accounts) rather than the feedback form */
+    val sendsFeedbackByEmail: Boolean get() = !accountsAvailable
+
+    /**
+     * The edition without accounts is the free software one (F-Droid, GitHub Releases), which isn't
+     * on Google Play.
+     */
+    val showLeaveReview: Boolean get() = accountsAvailable
+}
+
+/** The device storage, as the home screen's storage full banner needs it */
+interface StorageStatus {
+    /** Whether the app is running on an in-memory copy of the saved data because storage was full when it started */
+    val startedFull: Boolean
+    /** Whether storage is still too full to open the saved database */
+    fun isFull(): Boolean
+    /** Restarts the app, so it opens the saved database */
+    fun restartApp()
+
+    /** Storage that was never full */
+    object Available : StorageStatus {
+        override val startedFull = false
+        override fun isFull() = false
+        override fun restartApp() {}
+    }
+}
+
+/** The home screen: Favorites, Popular, the user's playlists, and the main menu's actions */
+class HomeViewModel(
+    tabs: TabRepository,
+    /** Favorites, Popular and the user's playlists, and backups of them */
+    private val playlists: PlaylistRepository,
+    /** The signed in account, for its Pro status and email */
+    private val account: AccountRepository,
+    /** The sort orders and other settings this screen shows and changes */
+    private val settings: SettingsRepository,
+    /** Where backup files are read and written and feedback is sent, which block */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Whether storage is full, for the storage full banner */
+    private val storage: StorageStatus = StorageStatus.Available,
+    /** Sends the feedback the user writes in the main menu */
+    private val feedback: FeedbackSender,
+    /** The backup files the user picks to import from or export to */
+    private val documents: DocumentFiles,
+) : ViewModel() {
+
+    /** This screen's own import or export progress (0 to 1) and message to show */
+    private data class Progress(val importProgress: Float = 0f, val userMessage: UserMessage? = null)
+
+    /** This screen's own progress and message; its message is shown before the running import's */
+    private val progress = MutableStateFlow(Progress())
+
+    /** The songs picked from Favorites or Popular */
+    private val selection = SongSelection(playlists, viewModelScope)
+
+    /** What the user is searching their playlists for */
+    private val playlistQuery = MutableStateFlow("")
+
+    init {
+        // Popular's entries are all replaced each time it refreshes, so songs picked from it stay
+        // picked by their tab
+        selection.follow(playlists.observePlaylistTabs(Playlist.TOP_TABS_PLAYLIST_ID))
+        selection.unpickRemovedFrom(playlists.observePlaylistTabs(Playlist.FAVORITES_PLAYLIST_ID))
+    }
+
+    /** The song lists, playlists, settings and selection, before the account, sharing and progress are added */
+    private val songLists = combine(
+        playlists.observePlaylistTabs(Playlist.FAVORITES_PLAYLIST_ID),
+        playlists.observePlaylistTabs(Playlist.TOP_TABS_PLAYLIST_ID),
+        playlists.observePlaylists(),
+        settings.settings,
+        selection.state,
+    ) { favorites, popular, playlistList, settings, selection ->
+        HomeUiState(
+            favorites = SongListUiState(sortSongs(favorites, settings.favoritesSort), settings.favoritesSort),
+            popular = SongListUiState(sortSongs(popular, settings.popularSort), settings.popularSort),
+            playlists = sortPlaylists(playlistList, settings.playlistSort),
+            playlistsSortBy = settings.playlistSort,
+            appTheme = settings.appTheme,
+            fontStyle = settings.fontStyle,
+            showImportTabFormats = !settings.importTabFormatsDismissed,
+            selection = selection,
+        )
+    }
+
+    /**
+     * The import runs in the app's scope, so it carries on (and is shown here) after the screen that
+     * started it is gone.
+     */
+    private val runningImport = playlists.importStatus.map { status ->
+        when (status) {
+            is ImportStatus.Running -> Progress(importProgress = status.progress.coerceAtLeast(JUST_VISIBLE_PROGRESS))
+            is ImportStatus.Finished -> Progress(userMessage = status.result.toUserMessage())
+            ImportStatus.Failed -> Progress(userMessage = UserMessage(Message.PlaylistImportExportUnexpectedError, isError = true))
+            ImportStatus.Idle -> Progress()
+        }
+    }
+
+    /** What the home screen shows */
+    val state: StateFlow<HomeUiState> = combine(
+        songLists,
+        combine(playlists.sharedSyncIds, playlists.sharedWithPeopleSyncIds) { link, people -> link to people },
+        combine(account.isPlus, account.currentUser) { isPlus, user -> isPlus to user?.email },
+        progress,
+        combine(runningImport, playlistQuery) { import, query -> import to query },
+    ) { state, (shared, withPeople), (isPlus, email), progress, (import, query) ->
+        state.copy(
+            playlists = filterPlaylists(state.playlists, query),
+            playlistQuery = query,
+            playlistCount = state.playlists.size,
+            sharedPlaylistSyncIds = shared,
+            playlistsSharedWithPeople = withPeople,
+            isPlus = isPlus,
+            accountEmail = email,
+            importProgress = if (import.importProgress > 0f) import.importProgress else progress.importProgress,
+            // onUserMessageShown clears them in the same order
+            userMessage = progress.userMessage ?: import.userMessage,
+            storageFull = storage.startedFull,
+            accountsAvailable = account.accountsAvailable,
+            proAvailable = account.proAvailable,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5_000),
+        HomeUiState(
+            favorites = SongListUiState(sortBy = Settings().favoritesSort, isLoading = true),
+            popular = SongListUiState(sortBy = Settings().popularSort, isLoading = true),
+            storageFull = storage.startedFull,
+            accountsAvailable = account.accountsAvailable,
+            proAvailable = account.proAvailable,
+        ),
+    )
+
+    /** The home screen's search bar */
+    val tabSearchBarViewModel = TabSearchBarViewModel(tabs = tabs, scope = viewModelScope)
+
+    /** Restarts on the saved database if storage has been freed, or else says it's still full */
+    fun onStorageFullTryAgain() {
+        if (storage.isFull()) {
+            progress.update { it.copy(userMessage = UserMessage(Message.StorageStillFull, isError = true)) }
+        } else {
+            storage.restartApp()
+        }
+    }
+
+    /** Saves [style] as the font tab content is shown in */
+    fun setTextStyle(style: FontStyle) {
+        viewModelScope.launch { settings.setFontStyle(style) }
+    }
+
+    /** Import tab opens the file picker straight away from now on, without saying which files it reads */
+    fun dismissImportTabFormats() {
+        viewModelScope.launch { settings.setImportTabFormatsDismissed(true) }
+    }
+
+    /** Saves the order of Favorites */
+    fun sortFavorites(sortBy: SortBy) {
+        viewModelScope.launch { settings.setFavoritesSort(sortBy) }
+    }
+
+    /** Saves the order of Popular */
+    fun sortPopular(sortBy: SortBy) {
+        viewModelScope.launch { settings.setPopularSort(sortBy) }
+    }
+
+    /** Saves the order of the playlists */
+    fun sortPlaylists(sortBy: PlaylistsSortBy) {
+        viewModelScope.launch { settings.setPlaylistSort(sortBy) }
+    }
+
+    /** Shows only the playlists with every word of [query] in their title or description */
+    fun searchPlaylists(query: String) {
+        playlistQuery.value = query
+    }
+
+    /** Creates an empty playlist */
+    fun createPlaylist(title: String, description: String) {
+        val tag = TAG
+        playlists.edit { createUserPlaylist(title, description, from = "home", logTag = tag) }
+    }
+
+    /** Deletes one of the user's playlists and its entries */
+    fun deletePlaylist(playlistId: Int) {
+        playlists.edit { deletePlaylist(playlistId) }
+    }
+
+    /** Removes a song from Favorites */
+    fun removeFavorite(entry: PlaylistEntry) {
+        playlists.edit { removeEntry(entry) }
+    }
+
+    /**
+     * Fetches the Popular list again, returning once it's done; a failure is shown in [HomeUiState.userMessage].
+     * Cancelling the caller (the list's refresh indicator went away) doesn't stop the fetch.
+     */
+    suspend fun refreshPopular() {
+        viewModelScope.launch {
+            val problem = try {
+                playlists.replaceTopTabs()
+                null
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: TabsBackend.NoInternetException) {
+                Message.SearchNoInternet
+            } catch (ex: Exception) {
+                ErrorReports.unexpected(TAG, "Couldn't refresh the Popular list: ${ex.message}", ex, "playlist.top_tabs")
+                Message.SharingNoInternet
+            }
+            if (problem != null) progress.update { it.copy(userMessage = UserMessage(problem, isError = true)) }
+        }.join()
+    }
+
+    /** So returning to the screen or rotating it doesn't count again */
+    private var viewedPage: HomePage? = null
+
+    /** Records that the user viewed home page [page], once until they move to another page */
+    fun onPageViewed(page: HomePage) {
+        if (page == viewedPage) return
+        viewedPage = page
+        UsageMetrics.homePageViewed(page.metricName)
+    }
+
+    /** Picks the song in playlist entry [entryId] in Favorites or Popular, or unpicks it */
+    fun toggleSongSelected(entryId: Int) = selection.toggle(entryId)
+
+    /** Unpicks every song, keeping the chosen playlist */
+    fun clearSongSelection() = selection.clear()
+
+    /** Chooses the playlist to add the picked songs to */
+    fun chooseSelectionTargetPlaylist(playlist: Playlist) = selection.chooseTarget(playlist)
+
+    /** Creates a playlist and chooses it as the one to add the picked songs to */
+    fun createSelectionTargetPlaylist(title: String, description: String) = selection.createTarget(title, description)
+
+    /** Favorites first, if songs are picked from both lists */
+    fun addSelectedSongsToPlaylist() {
+        val state = state.value
+        val target = selection.targetIn(state.selection) ?: return
+        selection.addTo(target, state.favorites.songs + state.popular.songs) { message ->
+            progress.update { it.copy(userMessage = message) }
+        }
+    }
+
+    /** Writes Favorites and the user's playlists (not Popular) to the backup file [destinationFile] */
+    fun exportPlaylists(destinationFile: String) {
+        // An export is too quick to measure, so the bar only shows its steps: started, read, written.
+        progress.update { it.copy(importProgress = 0.2f) }
+        viewModelScope.launch {
+            val message = try {
+                val backup = playlists.exportBackup()
+                progress.update { it.copy(importProgress = 0.8f) }
+                withContext(ioDispatcher) { documents.write(destinationFile, backup.encodeToByteArray()) }
+                progress.update { it.copy(importProgress = 1f) }
+                delay(EXPORT_FINISHED_SHOWN_MS)
+                UsageMetrics.exportFinished("playlists", "json", UsageMetrics.Outcome.SUCCESS)
+                UserMessage(Message.PlaylistExportSuccess, file = UserMessage.SavedFile(destinationFile, UserMessage.SavedFile.TEXT))
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                ErrorReports.unexpected(TAG, "Unexpected error during playlist export: ${ex.message}", ex, "playlist.export")
+                UsageMetrics.exportFinished("playlists", "json", UsageMetrics.Outcome.ERROR)
+                UserMessage(Message.PlaylistImportExportUnexpectedError, isError = true)
+            }
+            progress.value = Progress(userMessage = message)
+        }
+    }
+
+    /**
+     * The import itself runs in the app's scope (see [PlaylistRepository.startImport]), so it carries
+     * on if this screen closes or the screen turns off.
+     */
+    fun importPlaylists(sourceFile: String) {
+        progress.update { it.copy(importProgress = JUST_VISIBLE_PROGRESS) }
+        viewModelScope.launch {
+            val message = try {
+                startImportFromFile(sourceFile)
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                ErrorReports.unexpected(TAG, "Unexpected error during playlist import: ${ex.message}", ex, "playlist.import")
+                UserMessage(Message.PlaylistImportExportUnexpectedError, isError = true)
+            }
+            // from here, the import's progress and outcome come from the repository
+            progress.value = Progress(userMessage = message)
+        }
+    }
+
+    /** The message telling the user why nothing was imported, or null if the import started */
+    private suspend fun startImportFromFile(sourceFile: String): UserMessage? {
+        val fileContent = try {
+            withContext(ioDispatcher) { documents.readText(sourceFile) }
+        } catch (ex: CancellationException) {
+            throw ex
+        } catch (ex: Exception) {
+            AppLog.w(TAG, "Couldn't read the playlist import file: ${ex.message}", ex)
+            null
+        }
+
+        val backup = PlaylistBackup.read(fileContent)
+        if (backup !is PlaylistBackup.ReadResult.Success || !backup.hasContent) {
+            AppLog.w(TAG, "Nothing to import from the playlist import file: $backup")
+            return nothingImportedMessage(backup)
+        }
+
+        playlists.startImport(backup.playlists)
+        return null
+    }
+
+    /** Sends the user's feedback, with the screenshot if they kept it; does nothing if [message] is blank */
+    fun sendFeedback(message: String, email: String?, screenshot: Screenshot?) {
+        if (message.isBlank()) return
+        val tags = UserFeedback.tags(signedIn = account.signedInUid.value != null, pro = account.isPlus.value)
+        viewModelScope.launch {
+            val sent = withContext(ioDispatcher) { feedback.send(UserFeedback(message, email, tags), screenshot) }
+            progress.update { it.copy(userMessage = UserMessage(if (sent) Message.FeedbackSent else Message.FeedbackFailed)) }
+        }
+    }
+
+    /** Called once the screen has shown the user message, so it isn't shown again */
+    fun onUserMessageShown() {
+        // this screen's own message is shown before the import's (see [state]), so it's the one that was shown
+        if (progress.value.userMessage != null) {
+            progress.update { it.copy(userMessage = null) }
+        } else {
+            playlists.onImportOutcomeShown()
+        }
+    }
+
+    companion object {
+        /** The least progress shown while an import runs, so it's seen to have started */
+        private const val JUST_VISIBLE_PROGRESS = 0.05f
+
+        /** How long the full progress bar stays after an export, so it's seen to finish */
+        private const val EXPORT_FINISHED_SHOWN_MS = 700L
+
+        /** [songs] in [sortBy]'s order */
+        fun sortSongs(songs: List<PlaylistTab>, sortBy: SortBy): List<PlaylistTab> = when (sortBy) {
+            SortBy.Name -> songs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.tab.songName })
+            SortBy.Popularity -> songs.sortedByDescending { it.tab.votes }
+            SortBy.ArtistName -> songs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.tab.artistName })
+            SortBy.DateAdded -> songs.sortedByDescending { it.entry.dateAdded }
+        }
+
+        /** The playlists with every word of [query] in their title or description, ignoring case; all of them if it's blank */
+        fun filterPlaylists(playlists: List<Playlist>, query: String): List<Playlist> {
+            val words = query.split(' ', '\t', '\n').filter { it.isNotEmpty() }
+            if (words.isEmpty()) return playlists
+            return playlists.filter { playlist ->
+                words.all { word ->
+                    playlist.title.contains(word, ignoreCase = true) || playlist.description.contains(word, ignoreCase = true)
+                }
+            }
+        }
+
+        /** [playlists] in [sortBy]'s order */
+        fun sortPlaylists(playlists: List<Playlist>, sortBy: PlaylistsSortBy): List<Playlist> = when (sortBy) {
+            PlaylistsSortBy.Name -> playlists.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            PlaylistsSortBy.DateAdded -> playlists.sortedByDescending { it.dateCreated }
+            PlaylistsSortBy.DateModified -> playlists.sortedByDescending { it.dateModified }
+        }
+    }
+}
