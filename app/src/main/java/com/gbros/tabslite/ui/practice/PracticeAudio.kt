@@ -68,3 +68,27 @@ internal object ChordRecognition {
         return if (best.confidence < 0.55 || best.confidence - candidates[1].confidence < 0.04) ChordEstimate("N", 0.0) else best
     }
 }
+
+/** Analyze a mono PCM window using windowed Goertzel filters across guitar-range notes. */
+internal fun estimateChord(samples: ShortArray, sampleRate: Int): ChordEstimate {
+    require(sampleRate > 0 && samples.isNotEmpty())
+    val rms = sqrt(samples.sumOf { it.toDouble() * it } / samples.size)
+    if (rms < 80) return ChordEstimate("N", 0.0)
+    val window = DoubleArray(samples.size) { i -> samples[i] * (0.5 - 0.5 * cos(2 * PI * i / max(1, samples.size - 1))) }
+    val chroma = DoubleArray(12)
+    for (midi in 40..83) {
+        val frequency = 440.0 * 2.0.pow((midi - 69) / 12.0)
+        if (frequency >= sampleRate / 2.0) continue
+        val coefficient = 2 * cos(2 * PI * frequency / sampleRate)
+        var previous = 0.0
+        var older = 0.0
+        for (value in window) {
+            val next = value + coefficient * previous - older
+            older = previous
+            previous = next
+        }
+        val power = max(0.0, previous * previous + older * older - coefficient * previous * older)
+        chroma[midi % 12] += sqrt(power)
+    }
+    return ChordRecognition.classify(chroma)
+}
